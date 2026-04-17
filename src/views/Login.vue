@@ -80,11 +80,12 @@ const login = async () => {
     if (res.code === 200) {
       // 清理旧状态并存储新状态
       userStore.$reset()
-      userStore.setToken(res.token)
+      userStore.setToken(res.accessToken || res.token)
+      userStore.setRefreshToken(res.refreshToken || '')
       userStore.setUsername(res.username)
       userStore.setAdmin(res.isAdmin)
       userStore.userId = res.id
-      localStorage.setItem('token', res.token)
+      localStorage.setItem('token', res.accessToken || res.token)
 
       ElMessage.success({
         message: '欢迎回来，' + res.username,

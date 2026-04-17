@@ -13,11 +13,17 @@
           管理员面板
         </el-button>
 
-        <span v-if="userStore.username">
-          欢迎您，{{ userStore.username }}
-       
-        <el-button size="small" type="text" @click="goOrderList" style="color: #fff; margin-left: 15px;">我的订单</el-button>
-        <el-button size="small" type="text" @click="logout" style="color: #ffcccc; margin-left: 10px;">退出</el-button>
+        <span v-if="userStore.username" style="display: inline-flex; align-items: center; gap: 4px;">
+          欢迎您，
+          <span style="position: relative; display: inline-flex; align-items: center;">
+            <span @click="goProfile" style="color: #7ec8ff; cursor: pointer; font-weight: bold;">{{ userStore.username }}</span>
+            <span v-if="chatUnreadCount > 0" class="topbar-badge">{{ chatUnreadCount > 99 ? '99+' : chatUnreadCount }}</span>
+          </span>
+          <span style="position: relative; display: inline-flex; align-items: center; margin-left: 15px;">
+            <el-button size="small" type="text" @click="goOrderList" style="color: #fff;">我的订单</el-button>
+            <span v-if="orderNotifyCount > 0" class="topbar-badge">{{ orderNotifyCount > 99 ? '99+' : orderNotifyCount }}</span>
+          </span>
+          <el-button size="small" type="text" @click="logout" style="color: #ffcccc; margin-left: 10px;">退出</el-button>
         </span>
         <el-button v-else type="primary" @click="goLogin">登录 / 注册</el-button>
       </div>
@@ -55,7 +61,10 @@
           <el-menu-item index="2" @click="loadFeaturedGoods">💎 精华推荐</el-menu-item>
           <el-menu-item index="3" @click="loadHotGoods">🔥 热门商品</el-menu-item>
           <el-menu-item index="5" @click="loadLikedGoods">⭐ 我的收藏</el-menu-item>
-          <el-menu-item index="7" @click="goOrderList">📦 我的订单</el-menu-item>
+          <el-menu-item index="7" @click="goOrderList" style="display: flex; align-items: center;">
+            <span style="flex: 1;">📦 我的订单</span>
+            <span v-if="orderNotifyCount > 0" class="sidebar-notify-badge">{{ orderNotifyCount > 99 ? '99+' : orderNotifyCount }}</span>
+          </el-menu-item>
           <el-menu-item index="4" @click="goNotice">📢 平台公告</el-menu-item>
           <el-menu-item index="6" @click="goProfile">⚙️ 个人信息</el-menu-item>
         </el-menu>
@@ -136,7 +145,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
@@ -167,10 +176,29 @@ const goOrderList = () => {
 const top3HotGoods = ref([])
 const goodsList = ref([])
 const currentPage = ref(1)
-const pageSize = 12 
+const pageSize = 12
 const totalGoods = ref(0)
-const activeMenu = ref('1') 
+const activeMenu = ref('1')
 const searchQuery = ref('')
+
+// ==================== 通知角标 ====================
+const orderNotifyCount = ref(0)
+const chatUnreadCount = ref(0)
+let notifyTimer = null
+
+const fetchNotifyCounts = async () => {
+  if (!userStore.token) return
+  try {
+    const [orderRes, chatRes] = await Promise.all([
+      fetch('/api/order/notify-count', { headers: { Authorization: `Bearer ${userStore.token}` } }),
+      fetch('/api/chat/unread-count', { headers: { Authorization: `Bearer ${userStore.token}` } })
+    ])
+    const orderJson = await orderRes.json()
+    const chatJson = await chatRes.json()
+    if (orderJson.code === 200) orderNotifyCount.value = Number(orderJson.data) || 0
+    if (chatJson.code === 200) chatUnreadCount.value = Number(chatJson.data) || 0
+  } catch (e) {}
+}
 
 // 获取侧边栏热门商品
 const fetchTop3HotGoods = async () => {
@@ -332,7 +360,15 @@ const getFirstImage = (goods) => {
 
 onMounted(() => {
   loadAllGoods()
-  fetchTop3HotGoods() 
+  fetchTop3HotGoods()
+  if (userStore.token) {
+    fetchNotifyCounts()
+    notifyTimer = setInterval(fetchNotifyCounts, 30000)
+  }
+})
+
+onUnmounted(() => {
+  if (notifyTimer) clearInterval(notifyTimer)
 })
 </script>
 
@@ -492,6 +528,34 @@ onMounted(() => {
 .rank-badge.top-3 { background: #fff8e6; color: #e6a23c; }
 .hot-post-title { flex: 1; font-size: 14px; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 10px; }
 .hot-post-price { font-size: 14px; font-weight: bold; color: #ff5000; }
+
+.topbar-badge {
+  background: #f56c6c;
+  color: #fff;
+  border-radius: 10px;
+  padding: 0 5px;
+  font-size: 11px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  position: absolute;
+  top: -6px;
+  right: -8px;
+}
+.sidebar-notify-badge {
+  background: #f56c6c;
+  color: #fff;
+  border-radius: 10px;
+  padding: 0 6px;
+  font-size: 11px;
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
+  text-align: center;
+  margin-left: auto;
+  display: inline-block;
+}
 
 @media (max-width: 992px) {
   .main-content { flex-direction: column; padding: 15px; }

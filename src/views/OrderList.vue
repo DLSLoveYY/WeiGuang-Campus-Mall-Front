@@ -23,7 +23,7 @@
 
       <div v-loading="loading">
         <div v-if="orderList.length > 0">
-          <div v-for="order in orderList" :key="order.id" class="order-item-card">
+          <div v-for="order in orderList" :key="order.id" class="order-item-card" :class="{ 'order-urgent': isUrgent(order.status) }">
             <div class="order-header">
               <span class="order-no">订单号：{{ order.orderNo }}</span>
               <el-tag :type="getStatusType(order.status)" size="small">
@@ -55,16 +55,23 @@
                 <template v-if="activeTab === 'purchases'">
                   <el-button v-if="order.status === 0" type="primary" @click="handlePay(order)">去支付</el-button>
                   <el-button v-if="order.status === 2" type="success" @click="handleConfirm(order.id)">确认收货</el-button>
-                  
-                  <el-button 
-                    v-if="order.status === 1 || order.status === 2" 
-                    type="danger" 
-                    plain 
+
+                  <el-button
+                    v-if="order.status === 1 || order.status === 2"
+                    type="danger"
+                    plain
                     @click="handleApplyRefund(order)"
                   >
                     申请退款
                   </el-button>
                   <el-button v-if="order.status === 6" type="info" disabled>退款处理中...</el-button>
+                  <el-button
+                    v-if="order.status === 3"
+                    type="warning"
+                    plain
+                    :disabled="reviewedOrders.has(order.id)"
+                    @click="openReviewDialog(order.id)"
+                  >{{ reviewedOrders.has(order.id) ? '已评价' : '去评价' }}</el-button>
                 </template>
 
                 <template v-else>
@@ -84,15 +91,35 @@
         <el-empty v-else :description="activeTab === 'purchases' ? '还没有买过东西哦' : '还没有卖出过宝贝哦'" />
       </div>
     </el-card>
+
+    <!-- 评价弹窗 -->
+    <el-dialog v-model="reviewDialog.visible" title="交易评价" width="450px">
+      <div style="margin-bottom: 16px;">
+        <div style="margin-bottom: 8px; font-weight: bold;">评分：</div>
+        <el-rate v-model="reviewDialog.score" :colors="['#ff9900', '#ff9900', '#ff5000']" />
+      </div>
+      <el-input
+        v-model="reviewDialog.content"
+        type="textarea"
+        :rows="4"
+        placeholder="分享一下你的交易体验吧（选填）"
+        maxlength="200"
+        show-word-limit
+      />
+      <template #footer>
+        <el-button @click="reviewDialog.visible = false">取消</el-button>
+        <el-button type="primary" @click="submitReview" :loading="reviewDialog.submitting">提交评价</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
-
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { ArrowLeft } from '@element-plus/icons-vue'
+import request from '@/utils/request'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -100,6 +127,18 @@ const userStore = useUserStore()
 const activeTab = ref('purchases')
 const loading = ref(false)
 const orderList = ref([])
+
+// 已评价的订单 ID 集合（防止重复评价）
+const reviewedOrders = ref(new Set())
+
+// 评价弹窗状态
+const reviewDialog = reactive({
+  visible: false,
+  orderId: null,
+  score: 5,
+  content: '',
+  submitting: false
+})
 
 // 状态名称映射 (新增退款状态)
 const getStatusName = (status) => {
@@ -118,18 +157,35 @@ const goBackToMall = () => {
   router.push('/shopping')
 }
 
+const isUrgent = (status) => {
+  const urgentStatuses = activeTab.value === 'purchases' ? [0, 2, 6] : [1, 6]
+  return urgentStatuses.includes(status)
+}
+
 // 获取订单列表
 const fetchOrders = async () => {
   loading.value = true
   const apiMap = { purchases: '/api/order/my/purchases', sales: '/api/order/my/sales' }
-  
+
   try {
-    const res = await fetch(apiMap[activeTab.value], {
-      headers: { 'Authorization': `Bearer ${userStore.token}` }
-    })
-    const json = await res.json()
+    const res = await request.get(apiMap[activeTab.value])
+    const json = res.data
     if (json.code === 200) {
-      orderList.value = json.data
+      // 按紧急程度排序：需要处理的订单排最前面
+      const urgentStatuses = activeTab.value === 'purchases'
+        ? [0, 2, 6]   // 买家：待支付、待收货、退款处理中
+        : [1, 6]       // 卖家：待发货、退款申请中
+      const sorted = [...json.data].sort((a, b) => {
+        const aUrgent = urgentStatuses.includes(a.status) ? 0 : 1
+        const bUrgent = urgentStatuses.includes(b.status) ? 0 : 1
+        return aUrgent - bUrgent
+      })
+      orderList.value = sorted
+      // 买家视角：检查 status=3 的订单是否已评价
+      if (activeTab.value === 'purchases') {
+        const completedIds = json.data.filter(o => o.status === 3).map(o => o.id)
+        await checkReviewedBatch(completedIds)
+      }
     } else {
       ElMessage.error(json.message)
     }
@@ -138,6 +194,21 @@ const fetchOrders = async () => {
   } finally {
     loading.value = false
   }
+}
+
+// 批量检查哪些订单已评价
+const checkReviewedBatch = async (orderIds) => {
+  if (!orderIds.length) return
+  const results = await Promise.allSettled(
+    orderIds.map(id => request.get(`/api/review/check/${id}`))
+  )
+  const newSet = new Set()
+  results.forEach((r, idx) => {
+    if (r.status === 'fulfilled' && r.value.data?.reviewed) {
+      newSet.add(orderIds[idx])
+    }
+  })
+  reviewedOrders.value = newSet
 }
 
 const handleTabChange = () => fetchOrders()
@@ -159,17 +230,11 @@ const goToDetail = (id) => router.push(`/goods/${id}`)
 // 通用的状态更新函数
 const updateOrderStatus = async (orderId, endpoint, successMsg) => {
   try {
-    const res = await fetch(`/api/order/${endpoint}/${orderId}`, {
-      method: 'PUT',
-      headers: { 
-        'Authorization': `Bearer ${userStore.token}`,
-        'Content-Type': 'application/json'
-      }
-    })
-    const json = await res.json()
+    const res = await request.put(`/api/order/${endpoint}/${orderId}`)
+    const json = res.data
     if (json.code === 200) {
       ElMessage.success(successMsg)
-      fetchOrders() 
+      fetchOrders()
     } else {
       ElMessage.error(json.message)
     }
@@ -205,11 +270,8 @@ const handlePay = (order) => {
 // 真实执行支付的请求
 const executePay = async (orderId, method) => {
   try {
-    const res = await fetch(`/api/order/pay/${orderId}?method=${method}`, {
-      method: 'PUT',
-      headers: { 'Authorization': `Bearer ${userStore.token}` }
-    })
-    const json = await res.json()
+    const res = await request.put(`/api/order/pay/${orderId}`, null, { params: { method } })
+    const json = res.data
     if (json.code === 200) {
       ElMessage.success(method === 'BALANCE' ? '余额支付成功！' : '模拟支付成功！')
       fetchOrders()
@@ -259,6 +321,41 @@ const handleRejectRefund = (orderId) => {
   }).catch(() => {})
 }
 
+// 7. 交易评价
+const openReviewDialog = (orderId) => {
+  reviewDialog.orderId = orderId
+  reviewDialog.score = 5
+  reviewDialog.content = ''
+  reviewDialog.visible = true
+}
+
+const submitReview = async () => {
+  if (!reviewDialog.score) {
+    ElMessage.warning('请选择评分')
+    return
+  }
+  reviewDialog.submitting = true
+  try {
+    const res = await request.post('/api/review/submit', {
+      orderId: reviewDialog.orderId,
+      score: reviewDialog.score,
+      content: reviewDialog.content
+    })
+    const json = res.data
+    if (json.code === 200) {
+      ElMessage.success('评价成功！感谢您的反馈')
+      reviewDialog.visible = false
+      reviewedOrders.value = new Set([...reviewedOrders.value, reviewDialog.orderId])
+    } else {
+      ElMessage.error(json.message || '评价失败')
+    }
+  } catch (err) {
+    ElMessage.error('评价请求失败')
+  } finally {
+    reviewDialog.submitting = false
+  }
+}
+
 onMounted(() => {
   if (!userStore.token) {
     router.push('/login')
@@ -274,6 +371,8 @@ onMounted(() => {
 .card-header { display: flex; justify-content: space-between; align-items: center; }
 .header-title { font-size: 20px; font-weight: bold; }
 .order-item-card { border: 1px solid #ebeef5; border-radius: 8px; margin-bottom: 20px; overflow: hidden; }
+.order-urgent { border-color: #ff9900; box-shadow: 0 0 0 2px rgba(255,153,0,0.15); }
+.order-urgent .order-header { background-color: #fff8f0; }
 .order-header { background-color: #f8f9fa; padding: 10px 20px; display: flex; justify-content: space-between; font-size: 13px; color: #666; }
 .order-content { padding: 20px; display: flex; align-items: center; }
 .goods-img { width: 80px; height: 80px; border-radius: 4px; margin-right: 20px; }

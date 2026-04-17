@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 export const useUserStore = defineStore('user', {
   state: () => ({
     token: localStorage.getItem('token') || '',
+    refreshToken: localStorage.getItem('refreshToken') || '',
     username: localStorage.getItem('username') || '',
     isAdmin: JSON.parse(localStorage.getItem('isAdmin') || 'false'),
     userId: parseInt(localStorage.getItem('userId')) || null,
@@ -16,6 +17,10 @@ export const useUserStore = defineStore('user', {
     setToken(token) {
       this.token = token
       localStorage.setItem('token', token)
+    },
+    setRefreshToken(refreshToken) {
+      this.refreshToken = refreshToken
+      localStorage.setItem('refreshToken', refreshToken)
     },
     setUsername(username) {
       this.username = username
@@ -47,6 +52,7 @@ export const useUserStore = defineStore('user', {
     },
     logout() {
       this.token = ''
+      this.refreshToken = ''
       this.username = ''
       this.userId = null
       this.isAdmin = false
@@ -56,6 +62,7 @@ export const useUserStore = defineStore('user', {
       this.age = null
 
       localStorage.removeItem('token')
+      localStorage.removeItem('refreshToken')
       localStorage.removeItem('username')
       localStorage.removeItem('isAdmin')
       localStorage.removeItem('userId')

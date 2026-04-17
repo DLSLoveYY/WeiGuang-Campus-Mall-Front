@@ -14,11 +14,15 @@
         <el-icon><Goods /></el-icon>
         <span>Ta的闲置</span>
       </el-menu-item>
+      <el-menu-item index="reviews">
+        <el-icon><ChatLineRound /></el-icon>
+        <span>交易评价</span>
+      </el-menu-item>
     </el-menu>
 
     <div class="profile-content">
       <div class="content-header">
-        <h2 class="content-title">{{ activeTab === 'info' ? '卖家信息' : 'Ta的在售宝贝' }}</h2>
+        <h2 class="content-title">{{ activeTab === 'info' ? '卖家信息' : (activeTab === 'goods' ? 'Ta的在售宝贝' : '交易评价') }}</h2>
         <el-button type="primary" plain @click="goBack">
           <el-icon><ArrowLeft /></el-icon> 返回商城首页
         </el-button>
@@ -77,6 +81,29 @@
           </div>
         </div>
       </div>
+
+      <div v-if="activeTab === 'reviews'">
+        <div v-if="reviewsLoading" v-loading="true" style="min-height: 120px;" />
+        <template v-else>
+          <div class="review-summary" v-if="reviews.total > 0">
+            <span class="avg-score">{{ reviews.avgScore }}</span>
+            <el-rate :model-value="reviews.avgScore" disabled show-score text-color="#ff9900" />
+            <span class="review-count">共 {{ reviews.total }} 条评价</span>
+          </div>
+          <el-empty v-if="reviews.data.length === 0" description="暂无交易评价" />
+          <div v-else class="review-list">
+            <div v-for="r in reviews.data" :key="r.id" class="review-item">
+              <div class="review-header">
+                <el-avatar :src="getFullAvatarUrl(r.reviewerAvatar)" size="small" />
+                <span class="reviewer-name">{{ r.reviewerName }}</span>
+                <el-rate :model-value="r.score" disabled size="small" style="margin-left: 8px;" />
+                <span class="review-time">{{ formatTime(r.createTime) }}</span>
+              </div>
+              <div class="review-content">{{ r.content || '该用户没有填写评价内容' }}</div>
+            </div>
+          </div>
+        </template>
+      </div>
     </div>
   </div>
 </template>
@@ -86,7 +113,7 @@ import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
-import { User, Goods, ArrowLeft } from '@element-plus/icons-vue'
+import { User, Goods, ArrowLeft, ChatLineRound } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -95,6 +122,8 @@ const userId = route.params.id
 const activeTab = ref('info')
 const user = ref({})
 const goodsList = ref([])
+const reviewsLoading = ref(false)
+const reviews = ref({ data: [], avgScore: 0, total: 0 })
 
 // 获取完整的头像地址
 const getFullAvatarUrl = (path) => {
@@ -158,7 +187,24 @@ const loadGoodsList = async () => {
 const handleSelect = (tab) => {
   activeTab.value = tab
   if (tab === 'goods') loadGoodsList()
+  if (tab === 'reviews') loadReviews()
 }
+
+const loadReviews = async () => {
+  reviewsLoading.value = true
+  try {
+    const res = await axios.get(`/api/review/seller/${userId}`)
+    if (res.data.code === 200) {
+      reviews.value = { data: res.data.data, avgScore: res.data.avgScore, total: res.data.total }
+    }
+  } catch (e) {
+    ElMessage.error('加载评价失败')
+  } finally {
+    reviewsLoading.value = false
+  }
+}
+
+const formatTime = (time) => time ? String(time).replace('T', ' ').slice(0, 16) : ''
 
 const goBack = () => router.push('/shopping')
 
@@ -353,4 +399,15 @@ onMounted(() => {
   font-size: 12px;
   color: #999;
 }
+
+/* 评价样式 */
+.review-summary { display: flex; align-items: center; gap: 12px; padding: 16px; background: #fff9f0; border-radius: 8px; margin-bottom: 20px; }
+.avg-score { font-size: 36px; font-weight: bold; color: #ff9900; line-height: 1; }
+.review-count { font-size: 13px; color: #909399; }
+.review-list { display: flex; flex-direction: column; gap: 12px; }
+.review-item { border: 1px solid #ebeef5; border-radius: 8px; padding: 14px 18px; }
+.review-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.reviewer-name { font-weight: 600; font-size: 14px; }
+.review-time { margin-left: auto; font-size: 12px; color: #909399; }
+.review-content { font-size: 14px; color: #606266; line-height: 1.6; }
 </style>

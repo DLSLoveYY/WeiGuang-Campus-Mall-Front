@@ -4,6 +4,9 @@ import path from 'path'  // 👈 记得引入 path
 
 export default defineConfig({
   plugins: [vue()],
+  define: {
+    global: 'globalThis'
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src')  // 👈 配置 @ 指向 src 目录

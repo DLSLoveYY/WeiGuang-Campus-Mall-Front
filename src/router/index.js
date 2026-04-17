@@ -54,7 +54,13 @@ const routes = [
   {
     path: '/profile',
     component: () => import('@/views/UserProfile.vue'),
-    meta: { requiresAuth: true } // 建议个人主页也加上登录拦截
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/favorites',
+    name: 'MyFavorites',
+    component: () => import('@/views/MyFavorites.vue'),
+    meta: { requiresAuth: true }
   },
   {
     path: '/user/:id',

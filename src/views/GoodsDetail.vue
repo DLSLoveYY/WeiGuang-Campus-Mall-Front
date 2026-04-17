@@ -83,6 +83,16 @@
           >
             {{ isFollowed ? '已关注' : '+ 关注卖家' }}
           </el-button>
+          <el-button
+            v-if="showFollowButton"
+            type="info"
+            size="small"
+            round
+            plain
+            @click="openChat"
+          >
+            发私信
+          </el-button>
         </div>
 
         <div class="action-buttons">
@@ -269,6 +279,13 @@
   <div v-else class="loading">
     <el-skeleton :rows="10" animated />
   </div>
+
+  <!-- 私信聊天弹窗 -->
+  <ChatWindow
+    v-if="chatVisible"
+    v-model:visible="chatVisible"
+    :target-user-id="chatTargetId"
+  />
 </template>
 
 <script setup>
@@ -280,6 +297,7 @@ import { useUserStore } from '@/store/user'
 import Editor from '@toast-ui/editor'
 import EmojiPicker from 'vue3-emoji-picker'
 import 'vue3-emoji-picker/css'
+import ChatWindow from '@/components/ChatWindow.vue'
 
 const getStatusName = (val) => {
   const map = { 0: '审核中', 1: '在售中', 2: '已预订', 3: '已售出', 4: '违规下架' }
@@ -386,17 +404,13 @@ const pagedTopLevelComments = computed(() => {
 const totalPages = computed(() => Math.ceil(filteredTopLevelComments.value.length / pageSize))
 
 const handleFavorite = async () => {
-  const url = isFavorited.value ? `/api/goods/${id}/unfavorite` : `/api/goods/${id}/favorite`
+  if (!userStore.token) { ElMessage.warning('请先登录'); return }
   try {
-    const res = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${userStore.token}` } })
+    const res = await fetch(`/api/goods/${id}/favorite`, { method: 'POST', headers: { Authorization: `Bearer ${userStore.token}` } })
     const json = await res.json()
     if (json.code === 200) {
-      isFavorited.value = !isFavorited.value
-      
-      const currentCount = goods.value.favoritesCount || goods.value.favorites_count || 0;
-      goods.value.favoritesCount = json.favoritesCount !== undefined ? json.favoritesCount : 
-                                   (isFavorited.value ? currentCount + 1 : Math.max(0, currentCount - 1))
-                                   
+      isFavorited.value = json.isFavorited
+      goods.value.favoritesCount = json.count !== undefined ? json.count : (goods.value.favoritesCount || 0)
       if (isFavorited.value) {
         localStorage.setItem(favoriteKey, '1')
         ElMessage.success('收藏成功')
@@ -641,7 +655,17 @@ const filteredTopLevelComments = computed(() => {
 })
 
 const isFollowed = ref(false)
-const showFollowButton = ref(false) 
+const showFollowButton = ref(false)
+
+// 私信聊天
+const chatVisible = ref(false)
+const chatTargetId = ref(null)
+const openChat = () => {
+  const sellerId = goods.value?.sellerId || goods.value?.seller_id
+  if (!userStore.token) { ElMessage.warning('请先登录'); return }
+  chatTargetId.value = sellerId
+  chatVisible.value = true
+}
 
 const fetchFollowStatusForComments = async () => {
   const uniqueUserIds = new Set()

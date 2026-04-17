@@ -22,10 +22,19 @@
         <el-icon><Goods /></el-icon>
         <span>我的闲置</span>
       </el-menu-item>
+      <el-menu-item index="favorites" @click="router.push('/favorites')">
+        <el-icon><CollectionTag /></el-icon>
+        <span>我的收藏</span>
+      </el-menu-item>
+      <el-menu-item index="messages">
+        <el-icon><ChatDotRound /></el-icon>
+        <span>私信</span>
+        <span v-if="chatUnreadTotal > 0" class="menu-notify-badge">{{ chatUnreadTotal > 99 ? '99+' : chatUnreadTotal }}</span>
+      </el-menu-item>
     </el-menu>
 
     <div class="profile-content">
-      <div class="content-header">
+      <div class="content-header" v-if="activeTab !== 'messages'">
         <h2 class="content-title">{{ getTabTitle(activeTab) }}</h2>
         <el-button type="primary" plain @click="goBack">
           <el-icon><ArrowLeft /></el-icon> 返回商城首页
@@ -204,6 +213,70 @@
         </el-table>
       </div>
 
+      <div class="messages-header" v-if="activeTab === 'messages'">
+        <h2 class="content-title">私信</h2>
+        <el-button type="primary" plain @click="goBack"><el-icon><ArrowLeft /></el-icon> 返回商城首页</el-button>
+      </div>
+
+      <div v-if="activeTab === 'messages'" class="messages-section">
+        <div class="messages-layout">
+          <div class="contacts-panel">
+            <div class="contacts-title">消息</div>
+            <div v-if="contactsList.length === 0" class="no-contacts">暂无消息</div>
+            <div
+              v-for="contact in contactsList"
+              :key="contact.userId"
+              class="contact-item"
+              :class="{ active: chatTargetId === contact.userId }"
+              @click="openChatWith(contact)"
+            >
+              <div style="position: relative; flex-shrink: 0;">
+                <el-avatar :src="getFullAvatarUrl(contact.avatar)" size="small" />
+                <span v-if="contact.unreadCount > 0" class="contact-unread-badge">{{ contact.unreadCount > 99 ? '99+' : contact.unreadCount }}</span>
+              </div>
+              <div class="contact-info">
+                <span class="contact-name">{{ contact.username }}</span>
+                <span v-if="contact.lastMessage" class="contact-last-msg">{{ contact.lastMessage }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="chat-panel">
+            <div v-if="!chatTargetId" class="chat-placeholder">
+              <el-empty description="选择左侧联系人开始聊天" />
+            </div>
+            <template v-else>
+              <div class="chat-header">与 {{ chatTargetUser?.username }} 的对话</div>
+              <div class="msg-list" ref="msgListRef">
+                <div v-if="chatLoading" class="loading-tip">加载中...</div>
+                <div
+                  v-for="msg in chatMessages"
+                  :key="msg.id || msg._localId"
+                  class="msg-row"
+                  :class="msg.senderId === userStore.userId ? 'msg-right' : 'msg-left'"
+                >
+                  <el-avatar v-if="msg.senderId !== userStore.userId" :src="getFullAvatarUrl(chatTargetUser?.avatar)" size="small" class="msg-avatar" />
+                  <div class="msg-bubble" v-html="msg.content"></div>
+                  <el-avatar v-if="msg.senderId === userStore.userId" :src="getFullAvatarUrl(form.avatar)" size="small" class="msg-avatar" />
+                </div>
+                <div v-if="chatMessages.length === 0 && !chatLoading" class="empty-tip">发送第一条消息吧～</div>
+              </div>
+              <div class="chat-input-area">
+                <div class="quill-wrapper">
+                  <QuillEditor
+                    v-model:content="chatInput"
+                    content-type="html"
+                    :options="quillOptions"
+                    @keydown.enter.exact.prevent="sendChatMsg"
+                  />
+                </div>
+                <el-button type="primary" @click="sendChatMsg" :disabled="!chatConnected">发送</el-button>
+              </div>
+              <div v-if="!chatConnected" class="connect-tip">正在连接...</div>
+            </template>
+          </div>
+        </div>
+      </div>
+
     </div>
     <el-dialog title="账户充值" v-model="showRechargeDialog" width="400px" append-to-body>
       <div style="margin-bottom: 20px; color: #666; font-size: 13px;">测试环境下，充值金额将直接模拟到账。</div>
@@ -241,13 +314,19 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
 import { useUserStore } from '@/store/user'
 import { useRouter } from 'vue-router'
-// 🚀 新增引入 Refresh 图标
-import { User, EditPen, Star, Goods, ArrowLeft, Plus, Refresh } from '@element-plus/icons-vue'
+import { Client } from '@stomp/stompjs'
+import SockJS from 'sockjs-client'
+import { QuillEditor, Quill } from '@vueup/vue-quill'
+import '@vueup/vue-quill/dist/vue-quill.snow.css'
+import 'quill-emoji/dist/quill-emoji.css'
+import * as Emoji from 'quill-emoji'
+Quill.register('modules/emoji', Emoji)
+import { User, EditPen, Star, Goods, ArrowLeft, Plus, Refresh, CollectionTag, ChatDotRound } from '@element-plus/icons-vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -287,7 +366,7 @@ const rules = {
 }
 
 const getTabTitle = (tab) => {
-  const titles = { info: '我的档案', edit: '资料设置', follow: '关注卖家', myposts: '我的闲置' }
+  const titles = { info: '我的档案', edit: '资料设置', follow: '关注卖家', myposts: '我的闲置', messages: '私信' }
   return titles[tab] || ''
 }
 
@@ -366,14 +445,20 @@ const handleWithdraw = async () => {
 }
 // 加载用户信息
 onMounted(async () => {
-  await loadUserInfo() // 调用独立出的方法
+  await loadUserInfo()
   await loadFollowingUsers()
+  await loadChatSessions()
+  connectChatWs()
 })
 
 // 标签页切换逻辑
 const handleSelect = (key) => {
   activeTab.value = key
   if (key === 'myposts') loadMyPosts()
+  if (key === 'messages') {
+    loadFollowingUsers()
+    loadChatSessions()
+  }
 }
 
 // 修改后的 loadMyPosts 方法
@@ -461,22 +546,164 @@ const submit = async () => {
 }
 
 // 💡 顺便提醒：你之前把路由名称改为了 '/goods/:id'，如果你在我的闲置列表点查看商品报错，记得把这里的 /post 改为 /goods
-const goToPost = (id) => router.push(`/goods/${id}`) 
-const editPost = (id) => router.push(`/goods/edit/${id}`) // 匹配之前修改过的路由
+const goToPost = (id) => router.push(`/goods/${id}`)
+const editPost = (id) => router.push(`/goods/edit/${id}`)
 const goToUser = (id) => router.push(`/user/${id}`)
 
 const getFullAvatarUrl = (path) => {
   if (!path) return ''
   return path.startsWith('http') ? path : `http://localhost:8080${path}`
 }
+
+// ==================== 私信模块 ====================
+const chatTargetId = ref(null)
+const chatTargetUser = ref(null)
+const chatMessages = ref([])
+const chatInput = ref('<p><br></p>')
+const chatLoading = ref(false)
+const chatConnected = ref(false)
+const msgListRef = ref(null)
+const chatSessions = ref([])
+const chatUnreadTotal = ref(0)
+let stompClient = null
+let localIdCounter = 0
+
+const quillOptions = {
+  theme: 'snow',
+  placeholder: '输入消息，支持 emoji 和图片...',
+  modules: {
+    'emoji-toolbar': true,
+    'emoji-shortname': true,
+    toolbar: {
+      container: [
+        ['bold', 'italic'],
+        [{ 'color': [] }],
+        ['emoji'],
+        ['image'],
+        ['clean']
+      ],
+      handlers: { 'emoji': function() {} }
+    }
+  }
+}
+
+// 合并会话列表 + 关注但未聊过的用户
+const contactsList = computed(() => {
+  const sessionIds = new Set(chatSessions.value.map(s => s.userId))
+  const followOnly = followingUsers.value
+    .filter(u => !sessionIds.has(u.id))
+    .map(u => ({ userId: u.id, username: u.username, avatar: u.avatar, lastMessage: '', unreadCount: 0 }))
+  return [...chatSessions.value, ...followOnly]
+})
+
+const loadChatSessions = async () => {
+  try {
+    const res = await axios.get('/api/chat/sessions', {
+      headers: { Authorization: `Bearer ${userStore.token}` }
+    })
+    if (res.data.code === 200) {
+      chatSessions.value = res.data.data || []
+      chatUnreadTotal.value = chatSessions.value.reduce((sum, s) => sum + (s.unreadCount || 0), 0)
+    }
+  } catch (e) {}
+}
+
+const scrollToBottom = async () => {
+  await nextTick()
+  if (msgListRef.value) msgListRef.value.scrollTop = msgListRef.value.scrollHeight
+}
+
+const loadChatHistory = async () => {
+  if (!chatTargetId.value) return
+  chatLoading.value = true
+  try {
+    const res = await axios.get(`/api/chat/history/${chatTargetId.value}`, {
+      headers: { Authorization: userStore.token }
+    })
+    if (res.data.code === 200) {
+      chatMessages.value = res.data.data
+      await scrollToBottom()
+    }
+  } catch (e) {} finally { chatLoading.value = false }
+}
+
+const connectChatWs = () => {
+  if (stompClient) return
+  const token = localStorage.getItem('token')
+  stompClient = new Client({
+    webSocketFactory: () => new SockJS('http://localhost:8080/ws'),
+    connectHeaders: { Authorization: `Bearer ${token}` },
+    reconnectDelay: 5000,
+    onConnect: () => {
+      chatConnected.value = true
+      stompClient.subscribe(`/user/${userStore.userId}/queue/messages`, (frame) => {
+        const msg = JSON.parse(frame.body)
+        const otherId = msg.senderId === userStore.userId ? msg.receiverId : msg.senderId
+        if (otherId === chatTargetId.value) {
+          // 当前正在查看这个会话，直接追加消息
+          const exists = chatMessages.value.some(m => m.id && m.id === msg.id)
+          if (!exists) { chatMessages.value.push(msg); scrollToBottom() }
+        } else if (msg.senderId !== userStore.userId) {
+          // 来自其他人的新消息，更新未读数
+          chatUnreadTotal.value++
+          const session = chatSessions.value.find(s => s.userId === msg.senderId)
+          if (session) {
+            session.unreadCount = (session.unreadCount || 0) + 1
+            session.lastMessage = msg.content
+          } else {
+            // 全新会话，重新拉取会话列表
+            loadChatSessions()
+          }
+        }
+      })
+    },
+    onDisconnect: () => { chatConnected.value = false },
+    onStompError: () => { chatConnected.value = false }
+  })
+  stompClient.activate()
+}
+
+const disconnectChatWs = () => {
+  if (stompClient) { stompClient.deactivate(); stompClient = null; chatConnected.value = false }
+}
+
+const openChatWith = async (contact) => {
+  const targetId = contact.userId || contact.id
+  chatTargetId.value = targetId
+  chatTargetUser.value = { id: targetId, username: contact.username, avatar: contact.avatar }
+  chatMessages.value = []
+  // 清除该会话的本地未读数
+  const session = chatSessions.value.find(s => s.userId === targetId)
+  if (session && session.unreadCount > 0) {
+    chatUnreadTotal.value = Math.max(0, chatUnreadTotal.value - session.unreadCount)
+    session.unreadCount = 0
+  }
+  await loadChatHistory()
+  connectChatWs()
+}
+
+const sendChatMsg = () => {
+  // 去掉空白内容（quill 空内容为 <p><br></p>）
+  const stripped = chatInput.value.replace(/<[^>]+>/g, '').trim()
+  if (!stripped || !chatConnected.value) return
+  const content = chatInput.value
+  const localMsg = { _localId: ++localIdCounter, senderId: userStore.userId, receiverId: chatTargetId.value, content, createTime: new Date().toISOString() }
+  chatMessages.value.push(localMsg)
+  scrollToBottom()
+  chatInput.value = '<p><br></p>'
+  stompClient.publish({ destination: '/app/chat.send', body: JSON.stringify({ receiverId: chatTargetId.value, content }) })
+}
+
+onUnmounted(() => { disconnectChatWs() })
 </script>
 
 <style scoped>
 /* 保持你的完美样式不变 */
 .profile-layout { display: flex; min-height: calc(100vh - 60px); padding: 30px; background: #f4f6f9; }
 .profile-menu { width: 220px; margin-right: 20px; background: #fff; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); border-right: none; overflow: hidden; }
+:deep(.el-menu-item) { display: flex; align-items: center; }
 .menu-header { padding: 20px; font-size: 18px; font-weight: bold; color: #303133; border-bottom: 1px solid #ebeef5; margin-bottom: 10px; }
-.profile-content { flex: 1; background: #fff; padding: 30px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+.profile-content { flex: 1; background: #fff; padding: 30px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); overflow: hidden; }
 .content-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; border-bottom: 2px solid #f0f2f5; padding-bottom: 15px; }
 .content-title { margin: 0; font-size: 22px; color: #303133; }
 .user-card { display: flex; align-items: center; background: linear-gradient(135deg, #fdfbfb 0%, #ebedee 100%); padding: 30px; border-radius: 12px; margin-bottom: 30px; }
@@ -502,4 +729,65 @@ const getFullAvatarUrl = (path) => {
 .follow-name { font-size: 16px; margin-bottom: 5px; display: block;}
 .follow-sig { color: #909399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
 :deep(.el-descriptions__title) { font-size: 18px; font-weight: 600; color: #303133; }
+
+.messages-section { height: calc(100vh - 260px); min-height: 500px; }
+.messages-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 2px solid #f0f2f5; padding-bottom: 15px; }
+.messages-layout { display: flex; height: 100%; border: 1px solid #ebeef5; border-radius: 8px; overflow: hidden; }
+.contacts-panel { width: 200px; flex-shrink: 0; border-right: 1px solid #ebeef5; overflow-y: auto; background: #fafafa; }
+.contacts-title { padding: 14px 16px; font-weight: bold; font-size: 14px; color: #303133; border-bottom: 1px solid #ebeef5; }
+.no-contacts { padding: 20px; font-size: 13px; color: #909399; text-align: center; }
+.contact-item { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; transition: background 0.2s; }
+.contact-item:hover { background: #f0f2f5; }
+.contact-item.active { background: #e6f0ff; }
+.contact-name { font-size: 14px; color: #303133; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.chat-placeholder { display: flex; align-items: center; justify-content: center; height: 100%; }
+.chat-header { padding: 12px 16px; font-weight: bold; font-size: 14px; border-bottom: 1px solid #ebeef5; background: #fff; }
+.msg-list { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: #f5f7fa; }
+.msg-row { display: flex; align-items: flex-end; gap: 8px; }
+.msg-left { flex-direction: row; }
+.msg-right { flex-direction: row-reverse; }
+.msg-bubble { max-width: 60%; padding: 8px 12px; border-radius: 12px; font-size: 14px; line-height: 1.5; word-break: break-word; }
+.msg-left .msg-bubble { background: #fff; color: #303133; border-bottom-left-radius: 4px; }
+.msg-right .msg-bubble { background: #409eff; color: #fff; border-bottom-right-radius: 4px; }
+.msg-avatar { flex-shrink: 0; }
+.chat-input-area { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #ebeef5; background: #fff; align-items: flex-end; }
+.quill-wrapper { flex: 1; }
+.quill-wrapper :deep(.ql-container) { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; max-height: 160px; overflow-y: auto; font-size: 14px; }
+.quill-wrapper :deep(.ql-toolbar) { border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 4px 8px; }
+.quill-wrapper :deep(.ql-editor) { min-height: 60px; max-height: 120px; overflow-y: auto; padding: 8px 12px; }
+.quill-wrapper :deep(.ql-editor p) { margin: 0; }
+.msg-bubble :deep(img) { max-width: 200px; border-radius: 6px; display: block; margin-top: 4px; }
+.msg-bubble :deep(p) { margin: 0; }
+.connect-tip { text-align: center; font-size: 12px; color: #909399; padding: 4px; background: #fff; }
+.menu-notify-badge {
+  background: #f56c6c;
+  color: #fff;
+  border-radius: 10px;
+  padding: 0 6px;
+  font-size: 11px;
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
+  text-align: center;
+  margin-left: auto;
+  display: inline-block;
+}
+.contact-info { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
+.contact-last-msg { font-size: 11px; color: #909399; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.contact-unread-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  background: #f56c6c;
+  color: #fff;
+  border-radius: 10px;
+  padding: 0 4px;
+  font-size: 10px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+}
+.loading-tip, .empty-tip { text-align: center; color: #909399; font-size: 13px; padding: 20px; }
 </style>
