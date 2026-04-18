@@ -37,8 +37,9 @@
     <div class="input-area">
       <el-input
         v-model="inputText"
+        type="textarea"
+        :autosize="{ minRows: 2, maxRows: 6 }"
         placeholder="输入消息..."
-        @keyup.enter.exact="sendMsg"
         :disabled="!connected"
         maxlength="500"
       />

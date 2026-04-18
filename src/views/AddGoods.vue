@@ -41,7 +41,19 @@
         </el-row>
 
         <el-row :gutter="20">
-          <el-col :span="24">
+          <el-col :span="12">
+            <el-form-item label="商品新旧" prop="conditionLevel">
+              <el-select v-model="form.conditionLevel" placeholder="请选择新旧度" style="width: 100%;">
+                <el-option label="全新" value="全新" />
+                <el-option label="99新" value="99新" />
+                <el-option label="95新" value="95新" />
+                <el-option label="9成新" value="9成新" />
+                <el-option label="8成新" value="8成新" />
+                <el-option label="有明显使用痕迹" value="有明显使用痕迹" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item label="交易方式" prop="deliveryType">
               <el-radio-group v-model="form.deliveryType">
                 <el-radio value="自提">自提</el-radio>
@@ -113,14 +125,16 @@ const form = ref({
   deliveryType: '校园面交', 
   coverImg: '',
   content: '',
-  stock: 1 // ✅ 初始化库存为 1
+  stock: 1, // ✅ 初始化库存为 1
+  conditionLevel: '9成新'
 })
 
 const rules = {
   title: [{ required: true, message: '请输入商品标题', trigger: 'blur' }],
   price: [{ required: true, message: '请输入二手价', trigger: 'blur' }],
   coverImg: [{ required: true, message: '请上传商品封面', trigger: 'change' }],
-  stock: [{ required: true, message: '请输入库存数量', trigger: 'blur' }] // ✅ 增加校验
+  stock: [{ required: true, message: '请输入库存数量', trigger: 'blur' }], // ✅ 增加校验
+  conditionLevel: [{ required: true, message: '请选择商品新旧度', trigger: 'change' }]
 }
 
 const editorRoot = ref(null)
@@ -172,6 +186,7 @@ onMounted(async () => {
         form.value.price = res.data.price
         form.value.originalPrice = res.data.originalPrice
         form.value.stock = res.data.stock || 1 // ✅ 加载草稿库存
+        form.value.conditionLevel = res.data.conditionLevel || '9成新'
         if(res.data.category) form.value.category = res.data.category
         if(res.data.deliveryType) form.value.deliveryType = res.data.deliveryType
         form.value.coverImg = res.data.coverImg || ''
@@ -238,7 +253,8 @@ const submitGoods = async () => {
         deliveryMethod: form.value.deliveryType, 
         images: form.value.coverImg, 
         description: form.value.content,
-        stock: form.value.stock // ✅ 传给后端的 stock 字段
+        stock: form.value.stock, // ✅ 传给后端的 stock 字段
+        conditionLevel: form.value.conditionLevel
       }
 
       const response = await fetch('/api/goods/publish', {
@@ -305,6 +321,8 @@ const cancel = () => { router.push('/') }
   padding: 10px;
   border-radius: 8px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
 }
 .button-align-right {
   display: flex;

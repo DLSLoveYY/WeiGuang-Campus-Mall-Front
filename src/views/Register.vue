@@ -133,7 +133,7 @@ const handleAvatarChange = async (e) => {
     const res = await axios.post('/api/upload/avatar', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
-    form.avatar = res.data
+    form.avatar = typeof res.data?.data === 'string' ? res.data.data : ''
     ElMessage.success('头像上传成功')
   } catch (error) {
     ElMessage.error('头像上传失败，请稍后重试')

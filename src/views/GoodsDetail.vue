@@ -39,6 +39,9 @@
             <el-descriptions-item label="商品状态">
               <el-tag :type="getStatusType(goods.status)" size="small">{{ getStatusName(goods.status) }}</el-tag>
             </el-descriptions-item>
+            <el-descriptions-item label="新旧程度">
+              <el-tag type="warning" size="small">{{ goods.conditionLevel || goods.condition_level || '成色未知' }}</el-tag>
+            </el-descriptions-item>
             <el-descriptions-item label="交易方式">
               <el-tag type="info" size="small">{{ goods.deliveryMethod || goods.delivery_method || '协商交易' }}</el-tag>
             </el-descriptions-item>
@@ -280,12 +283,6 @@
     <el-skeleton :rows="10" animated />
   </div>
 
-  <!-- 私信聊天弹窗 -->
-  <ChatWindow
-    v-if="chatVisible"
-    v-model:visible="chatVisible"
-    :target-user-id="chatTargetId"
-  />
 </template>
 
 <script setup>
@@ -297,7 +294,6 @@ import { useUserStore } from '@/store/user'
 import Editor from '@toast-ui/editor'
 import EmojiPicker from 'vue3-emoji-picker'
 import 'vue3-emoji-picker/css'
-import ChatWindow from '@/components/ChatWindow.vue'
 
 const getStatusName = (val) => {
   const map = { 0: '审核中', 1: '在售中', 2: '已预订', 3: '已售出', 4: '违规下架' }
@@ -658,13 +654,22 @@ const isFollowed = ref(false)
 const showFollowButton = ref(false)
 
 // 私信聊天
-const chatVisible = ref(false)
-const chatTargetId = ref(null)
 const openChat = () => {
   const sellerId = goods.value?.sellerId || goods.value?.seller_id
   if (!userStore.token) { ElMessage.warning('请先登录'); return }
-  chatTargetId.value = sellerId
-  chatVisible.value = true
+  if (!sellerId) { ElMessage.warning('卖家信息暂不可用'); return }
+  const image = getFirstImage(goods.value) || ''
+  router.push({
+    path: '/profile',
+    query: {
+      tab: 'messages',
+      chatUserId: String(sellerId),
+      fromGoodsId: String(id),
+      fromGoodsTitle: goods.value?.title || '',
+      fromGoodsPrice: goods.value?.price != null ? String(goods.value.price) : '',
+      fromGoodsImage: image
+    }
+  })
 }
 
 const fetchFollowStatusForComments = async () => {

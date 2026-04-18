@@ -3,7 +3,7 @@ import Login from '../views/Login.vue'
 import Register from '../views/Register.vue'
 import Shopping from '../views/Shopping.vue' // ✅ 引入全新的商城主页
 import AddGoods from '../views/AddGoods.vue' // 🚀 彻底改为 AddGoods，不再用 AddPost
-import NormalAdmin from '../views/admin/NormalAdmin.vue'
+import AdminConsole from '../views/admin/NormalAdmin.vue'
 
 const routes = [
   { path: '/login', component: Login },
@@ -36,20 +36,29 @@ const routes = [
     meta: { requiresAuth: true } // 只有登录用户才能访问
   },
 
-  // ================= 用户与后台路由 (保持不变) =================
   {
-    path: '/admin/login',
-    component: () => import('@/views/admin/AdminLogin.vue')
+    path: '/customer-service',
+    name: 'CustomerServiceCases',
+    component: () => import('@/views/CustomerServiceCases.vue'),
+    meta: { requiresAuth: true }
   },
   {
-    path: '/admin/dashboard',
-    component: () => import('@/views/admin/AdminDashboard.vue')
+    path: '/admin/customer-service',
+    name: 'AdminCustomerService',
+    component: () => import('@/views/AdminCustomerService.vue'),
+    meta: { requiresAuth: true, role: 'admin' }
+  },
+
+  // ================= 用户与后台路由 (保持不变) =================
+  {
+    path: '/admin',
+    name: 'AdminConsole',
+    component: AdminConsole,
+    meta: { requiresAuth: true, role: 'admin' }
   },
   {
     path: '/nadmin',
-    name: 'NormalAdmin',
-    component: NormalAdmin,
-    meta: { requiresAuth: true, role: 'normal_admin' } // 添加权限标识
+    redirect: '/admin'
   },
   {
     path: '/profile',
@@ -85,8 +94,8 @@ router.beforeEach((to, from, next) => {
       return next('/login')
     }
     // 权限拦截逻辑
-    if (to.meta.role === 'normal_admin' && !userStore.isAdmin) {
-      return next('/shopping') // ✅ 无权限时退回到商城主页
+    if (to.meta.role === 'admin' && !userStore.isAdmin) {
+      return next('/shopping')
     }
   }
   next()

@@ -3,19 +3,34 @@
     <div class="top-bar">
       <span class="forum-title">微光校园商城 - 校园二手交易平台</span>
       <div>
-        <el-button 
-          v-if="userStore.isAdmin" 
-          type="warning" 
-          size="small" 
+        <el-button
+          v-if="userStore.isAdmin"
+          type="warning"
+          size="small"
           @click="goAdminPage"
           style="margin-right: 10px;"
         >
           管理员面板
         </el-button>
+        <el-button
+          v-if="userStore.isAdmin"
+          type="danger"
+          size="small"
+          @click="goAdminCsPage"
+          style="margin-right: 10px;"
+        >
+          客服工单台
+        </el-button>
 
-        <span v-if="userStore.username" style="display: inline-flex; align-items: center; gap: 4px;">
+        <span v-if="userStore.username" style="display: inline-flex; align-items: center; gap: 6px;">
           欢迎您，
-          <span style="position: relative; display: inline-flex; align-items: center;">
+          <span style="position: relative; display: inline-flex; align-items: center; gap: 6px;">
+            <el-avatar
+              :size="22"
+              :src="getTopbarAvatar()"
+              style="cursor: pointer;"
+              @click="goProfile"
+            />
             <span @click="goProfile" style="color: #7ec8ff; cursor: pointer; font-weight: bold;">{{ userStore.username }}</span>
             <span v-if="chatUnreadCount > 0" class="topbar-badge">{{ chatUnreadCount > 99 ? '99+' : chatUnreadCount }}</span>
           </span>
@@ -65,43 +80,76 @@
             <span style="flex: 1;">📦 我的订单</span>
             <span v-if="orderNotifyCount > 0" class="sidebar-notify-badge">{{ orderNotifyCount > 99 ? '99+' : orderNotifyCount }}</span>
           </el-menu-item>
+          <el-menu-item index="8" @click="goCustomerService">🎧 客服工单</el-menu-item>
           <el-menu-item index="4" @click="goNotice">📢 平台公告</el-menu-item>
           <el-menu-item index="6" @click="goProfile">⚙️ 个人信息</el-menu-item>
         </el-menu>
       </div>
 
       <div class="center-posts">
-        <div class="product-grid">
-          <div v-for="goods in goodsList" :key="goods.id" class="product-card" @click="goGoodsDetail(goods.id)">
-            <div class="product-image-wrapper">
-              <img :src="getFirstImage(goods) || '/default-placeholder.png'" alt="商品图片" class="product-image" />
-              <div v-if="goods.status === 2" class="status-overlay trading">交易中</div>
-              <div v-if="goods.status === 3" class="status-overlay sold">已售出</div>
+        <template v-if="activeMenu === '4'">
+          <div class="notice-list">
+            <div
+              v-for="notice in goodsList"
+              :key="notice.id"
+              class="notice-card"
+              @click="openNotice(notice)"
+            >
+              <div class="notice-header">
+                <el-tag type="danger" size="small" effect="dark">公告</el-tag>
+                <h3 class="notice-title">{{ notice.title }}</h3>
+              </div>
+              <div class="notice-meta">
+                <span>{{ notice.author || '平台管理员' }}</span>
+                <span>{{ formatNoticeTime(notice.createTime) }}</span>
+              </div>
+              <p class="notice-excerpt">{{ getNoticeExcerpt(notice.content) }}</p>
             </div>
+          </div>
 
-            <div class="product-info">
-              <h3 class="product-title">
-                <el-tag v-if="goods.isNotice" type="danger" size="small" effect="dark">公告</el-tag>
-                <el-tag v-if="goods.isFeatured" type="warning" size="small" effect="dark">精</el-tag>
-                {{ goods.title }}
-              </h3>
-              
-              <div class="product-price-row">
-                <span class="price-symbol">¥</span>
-                <span class="price-current">{{ goods.price != null ? goods.price : '面议' }}</span>
-                <span v-if="goods.originalPrice" class="price-original">¥{{ goods.originalPrice }}</span>
+          <el-empty v-if="goodsList.length === 0" description="暂无平台公告"></el-empty>
+        </template>
+
+        <template v-else>
+          <div class="product-grid">
+            <div v-for="goods in goodsList" :key="goods.id" class="product-card" @click="goGoodsDetail(goods.id)">
+              <div class="product-image-wrapper">
+                <img :src="getFirstImage(goods) || '/default-placeholder.png'" alt="商品图片" class="product-image" />
+                <div v-if="goods.status === 2" class="status-overlay trading">交易中</div>
+                <div v-if="goods.status === 3" class="status-overlay sold">已售出</div>
               </div>
 
-              <div class="product-meta">
-                <span class="seller-name">
-                  <el-avatar :size="18" src="https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png" style="margin-right: 4px; vertical-align: middle;" />
-                  {{ goods.sellerName || '匿名卖家' }}
-                </span>
-                <span class="view-likes">👀 {{ goods.viewCount || 0 }} | ❤️ {{ goods.favoritesCount || 0 }}</span>
+              <div class="product-info">
+                <h3 class="product-title">
+                  <el-tag v-if="goods.isFeatured" type="warning" size="small" effect="dark">精</el-tag>
+                  {{ goods.title }}
+                </h3>
+
+                <div class="product-price-row">
+                  <span class="price-symbol">¥</span>
+                  <span class="price-current">{{ goods.price != null ? goods.price : '面议' }}</span>
+                  <span v-if="goods.originalPrice" class="price-original">¥{{ goods.originalPrice }}</span>
+                </div>
+
+                <div class="product-condition">
+                  <el-tag size="small" :type="getConditionTagType(goods.conditionLevel || goods.condition_level)" effect="dark">
+                    {{ goods.conditionLevel || goods.condition_level || '成色未知' }}
+                  </el-tag>
+                </div>
+
+                <div class="product-meta">
+                  <span class="seller-name">
+                    <el-avatar :size="18" src="https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png" style="margin-right: 4px; vertical-align: middle;" />
+                    {{ goods.sellerName || '匿名卖家' }}
+                  </span>
+                  <span class="view-likes">👀 {{ goods.viewCount || 0 }} | ❤️ {{ goods.favoritesCount || 0 }}</span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+
+          <el-empty v-if="goodsList.length === 0" description="这里空空如也，快去发布第一件闲置吧！"></el-empty>
+        </template>
 
         <el-pagination
           v-if="['1', '2', '3', '4', '5','search'].includes(activeMenu) && totalGoods > 0"
@@ -113,9 +161,18 @@
           @current-change="handlePageChange"
           class="pagination-container"
         />
-        
-        <el-empty v-if="goodsList.length === 0" description="这里空空如也，快去发布第一件闲置吧！"></el-empty>
       </div>
+
+      <el-dialog v-model="noticeDialogVisible" title="平台公告" width="720px">
+        <template v-if="currentNotice">
+          <h3 class="notice-dialog-title">{{ currentNotice.title }}</h3>
+          <div class="notice-dialog-meta">
+            <span>{{ currentNotice.author || '平台管理员' }}</span>
+            <span>{{ formatNoticeTime(currentNotice.createTime) }}</span>
+          </div>
+          <div class="notice-dialog-content">{{ currentNotice.content }}</div>
+        </template>
+      </el-dialog>
 
       <div class="right-bar">
         <el-button type="danger" size="large" class="post-btn" @click="goAddGoods">
@@ -160,7 +217,8 @@ const logout = () => {
   router.push('/login')
 }
 
-const goAdminPage = () => router.push('/nadmin')
+const goAdminPage = () => router.push('/admin')
+const goAdminCsPage = () => router.push('/admin/customer-service')
 const goLogin = () => router.push('/login')
 const goProfile = () => router.push('/profile')
 // 跳转到我的订单页面
@@ -171,7 +229,16 @@ const goOrderList = () => {
     return
   }
   // 跳转到刚刚配置好的订单路由
-  router.push('/order') 
+  router.push('/order')
+}
+
+const goCustomerService = () => {
+  if (!userStore.token) {
+    ElMessage.warning('请先登录后查看客服工单')
+    router.push('/login')
+    return
+  }
+  router.push('/customer-service')
 }
 const top3HotGoods = ref([])
 const goodsList = ref([])
@@ -184,6 +251,8 @@ const searchQuery = ref('')
 // ==================== 通知角标 ====================
 const orderNotifyCount = ref(0)
 const chatUnreadCount = ref(0)
+const noticeDialogVisible = ref(false)
+const currentNotice = ref(null)
 let notifyTimer = null
 
 const fetchNotifyCounts = async () => {
@@ -297,6 +366,24 @@ const fetchNoticePageData = async () => {
 }
 const goNotice = async () => { activeMenu.value = '4'; currentPage.value = 1; await fetchNoticePageData() }
 
+const openNotice = (notice) => {
+  currentNotice.value = notice
+  noticeDialogVisible.value = true
+}
+
+const getNoticeExcerpt = (content) => {
+  const text = (content || '').replace(/\s+/g, ' ').trim()
+  if (!text) return '暂无内容'
+  return text.length > 120 ? `${text.slice(0, 120)}...` : text
+}
+
+const formatNoticeTime = (time) => {
+  if (!time) return '未知时间'
+  const date = new Date(time)
+  if (Number.isNaN(date.getTime())) return String(time)
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
+
 // 搜索结果
 const fetchSearchResults = async () => {
   try {
@@ -358,6 +445,23 @@ const getFirstImage = (goods) => {
   return match ? match[1] : null;
 }
 
+const getConditionTagType = (condition) => {
+  const text = (condition || '').toString()
+  if (!text) return 'info'
+  if (text.includes('全新') || text.includes('99')) return 'success'
+  if (text.includes('95') || text.includes('9成新') || text.includes('9 成新')) return ''
+  if (text.includes('8成新') || text.includes('8 成新')) return 'warning'
+  if (text.includes('有明显') || text.includes('痕迹')) return 'danger'
+  if (text.includes('未知')) return 'info'
+  return 'info'
+}
+
+const getTopbarAvatar = () => {
+  const avatar = userStore.avatar || ''
+  if (!avatar) return 'https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png'
+  return avatar.startsWith('http') ? avatar : `http://localhost:8080${avatar}`
+}
+
 onMounted(() => {
   loadAllGoods()
   fetchTop3HotGoods()
@@ -375,125 +479,216 @@ onUnmounted(() => {
 <style scoped>
 /* 样式部分保持不变，你的 CSS 已经写得很完美了，完全适应瀑布流展示 */
 .forum-container {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: Inter, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
   min-height: 100vh;
-  background-color: #f4f4f4;
+  background: linear-gradient(180deg, #f6f9ff 0%, #f3f6fb 100%);
 }
 
 .top-bar {
-  background: #2c3e50;
+  background: linear-gradient(90deg, #0f172a, #1e293b);
   color: #fff;
-  padding: 8px 30px;
+  padding: 10px 32px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 14px;
+  font-size: 13px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.22);
 }
-.forum-title { font-weight: bold; letter-spacing: 1px; }
+.forum-title { font-weight: 700; letter-spacing: .6px; color: #dbeafe; }
 
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 25px 50px;
-  background: #fff;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+  padding: 20px 32px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid #e5eaf3;
+  position: sticky;
+  top: 0;
+  z-index: 10;
 }
 .logo-area { display: flex; align-items: center; }
-.site-title .cn { font-size: 28px; font-weight: 800; color: #ff5000; letter-spacing: 2px; }
-.site-title .en { font-size: 12px; color: #999; letter-spacing: 1px; }
+.site-title .cn { font-size: 24px; font-weight: 800; color: #1d4ed8; letter-spacing: 1px; }
+.site-title .en { font-size: 11px; color: #8aa0bf; letter-spacing: 1px; }
 
-.search-container { flex-grow: 1; max-width: 600px; margin: 0 40px; }
+.search-container { flex-grow: 1; max-width: 680px; margin: 0 28px; }
+.search-box :deep(.el-input__wrapper) {
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.12);
+}
 .search-box :deep(.el-input-group__append) {
-  background-color: #ff5000;
-  color: white;
-  border: 1px solid #ff5000;
+  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  color: #fff;
+  border: none;
 }
 
-.main-content { display: flex; padding: 20px 50px; gap: 20px; }
-.left-sidebar { width: 180px; flex-shrink: 0; }
-.category-menu { border-right: none; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
-.category-menu .el-menu-item { font-size: 15px; font-weight: 500; }
-.category-menu .el-menu-item.is-active { background-color: #fff0e6; color: #ff5000; border-left: 4px solid #ff5000; }
+.main-content { display: flex; padding: 24px 32px; gap: 20px; max-width: 1600px; margin: 0 auto; }
+.left-sidebar { width: 200px; flex-shrink: 0; }
+.category-menu {
+  border-right: none;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  border: 1px solid #e5eaf3;
+  background: #fff;
+}
+.category-menu .el-menu-item { font-size: 14px; font-weight: 600; height: 46px; line-height: 46px; }
+.category-menu .el-menu-item.is-active { background-color: #eef4ff; color: #1d4ed8; border-left: 4px solid #2563eb; }
 
 .center-posts { flex: 1; min-height: 600px; }
-.right-bar { width: 260px; flex-shrink: 0; }
-.post-btn { width: 100%; margin-bottom: 20px; font-weight: bold; font-size: 16px; border-radius: 8px; }
+.notice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.notice-card {
+  background: #fff;
+  border-radius: 12px;
+  padding: 16px 18px;
+  border: 1px solid #e8eef8;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.notice-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
+}
+.notice-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.notice-title {
+  margin: 0;
+  font-size: 18px;
+  color: #1f2937;
+}
+.notice-meta {
+  display: flex;
+  justify-content: space-between;
+  color: #94a3b8;
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.notice-excerpt {
+  margin: 0;
+  color: #475569;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.notice-dialog-title {
+  margin: 0;
+  font-size: 22px;
+  color: #1f2937;
+}
+.notice-dialog-meta {
+  margin-top: 8px;
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  color: #94a3b8;
+  font-size: 12px;
+}
+.notice-dialog-content {
+  color: #334155;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  max-height: 58vh;
+  overflow-y: auto;
+}
+.right-bar { width: 280px; flex-shrink: 0; }
+.post-btn { width: 100%; margin-bottom: 20px; font-weight: 700; font-size: 16px; border-radius: 12px; height: 46px; }
 
 .product-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 18px;
 }
 
 .product-card {
   background: #fff;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+  border: 1px solid #e6edf8;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.25s ease;
   display: flex;
   flex-direction: column;
 }
 .product-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+  transform: translateY(-4px);
+  box-shadow: 0 16px 30px rgba(37, 99, 235, 0.16);
+  border-color: #c7dafd;
 }
 
 .product-image-wrapper {
   position: relative;
   width: 100%;
-  padding-top: 100%; 
-  background-color: #f8f8f8;
+  padding-top: 100%;
+  background: linear-gradient(145deg, #f7faff, #eef4fc);
 }
 .product-image {
   position: absolute;
-  top: 0; left: 0;
-  width: 100%; height: 100%;
-  object-fit: cover; 
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .status-overlay {
   position: absolute;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0,0,0,0.5);
-  color: white;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.56);
+  color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 20px;
-  font-weight: bold;
+  font-weight: 700;
   letter-spacing: 2px;
 }
 
-.product-info { padding: 12px; display: flex; flex-direction: column; flex-grow: 1; }
+.product-info { padding: 12px 14px; display: flex; flex-direction: column; flex-grow: 1; }
 .product-title {
   font-size: 15px;
-  color: #333;
+  color: #111827;
   margin: 0 0 10px 0;
-  line-height: 1.4;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .product-price-row {
-  color: #ff5000;
+  color: #ef4444;
   margin-top: auto;
   margin-bottom: 8px;
   display: flex;
   align-items: baseline;
 }
-.price-symbol { font-size: 14px; font-weight: bold; }
-.price-current { font-size: 22px; font-weight: bold; }
+.price-symbol { font-size: 14px; font-weight: 600; }
+.price-current { font-size: 23px; font-weight: 800; }
 .price-original {
   font-size: 12px;
-  color: #999;
+  color: #94a3b8;
   text-decoration: line-through;
   margin-left: 8px;
+}
+
+.product-condition {
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
 }
 
 .product-meta {
@@ -501,36 +696,47 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   font-size: 12px;
-  color: #999;
-  border-top: 1px solid #f0f0f0;
+  color: #94a3b8;
+  border-top: 1px solid #edf2fa;
   padding-top: 8px;
 }
 .seller-name { display: flex; align-items: center; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.view-likes { font-size: 11px; }
+.view-likes { font-size: 11px; color: #64748b; }
 
 .pagination-container {
-  margin-top: 30px;
+  margin-top: 26px;
   display: flex;
   justify-content: center;
 }
 
-.hot-posts { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
-.hot-posts-title { font-size: 16px; font-weight: bold; border-bottom: 1px solid #eee; padding-bottom: 10px; margin-bottom: 15px; }
+.hot-posts {
+  background: #fff;
+  border-radius: 14px;
+  padding: 18px;
+  border: 1px solid #e6edf8;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+}
+.hot-posts-title { font-size: 16px; font-weight: 700; border-bottom: 1px solid #edf2fa; padding-bottom: 10px; margin-bottom: 14px; color: #334155; }
 .hot-posts-list { padding: 0; margin: 0; list-style: none; }
 .hot-post-item {
-  display: flex; align-items: center; padding: 12px 0; border-bottom: 1px dashed #eee; cursor: pointer; transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px dashed #e2e8f0;
+  cursor: pointer;
+  transition: all 0.2s;
 }
-.hot-post-item:hover { transform: translateX(4px); }
+.hot-post-item:hover { transform: translateX(4px); color: #1d4ed8; }
 .hot-post-item:last-child { border-bottom: none; }
-.rank-badge { width: 20px; height: 20px; background: #eee; color: #666; border-radius: 4px; display: inline-flex; justify-content: center; align-items: center; font-size: 12px; font-weight: bold; margin-right: 10px; flex-shrink: 0; }
-.rank-badge.top-1 { background: #ffe4e4; color: #ff5000; }
-.rank-badge.top-2 { background: #fff0e6; color: #ff8c00; }
-.rank-badge.top-3 { background: #fff8e6; color: #e6a23c; }
-.hot-post-title { flex: 1; font-size: 14px; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 10px; }
-.hot-post-price { font-size: 14px; font-weight: bold; color: #ff5000; }
+.rank-badge { width: 20px; height: 20px; background: #e2e8f0; color: #475569; border-radius: 5px; display: inline-flex; justify-content: center; align-items: center; font-size: 12px; font-weight: 700; margin-right: 10px; flex-shrink: 0; }
+.rank-badge.top-1 { background: #fee2e2; color: #dc2626; }
+.rank-badge.top-2 { background: #ffedd5; color: #ea580c; }
+.rank-badge.top-3 { background: #fef3c7; color: #d97706; }
+.hot-post-title { flex: 1; font-size: 14px; color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 10px; }
+.hot-post-price { font-size: 14px; font-weight: 700; color: #ef4444; }
 
 .topbar-badge {
-  background: #f56c6c;
+  background: #ef4444;
   color: #fff;
   border-radius: 10px;
   padding: 0 5px;
@@ -544,7 +750,7 @@ onUnmounted(() => {
   right: -8px;
 }
 .sidebar-notify-badge {
-  background: #f56c6c;
+  background: #ef4444;
   color: #fff;
   border-radius: 10px;
   padding: 0 6px;
@@ -557,8 +763,14 @@ onUnmounted(() => {
   display: inline-block;
 }
 
-@media (max-width: 992px) {
-  .main-content { flex-direction: column; padding: 15px; }
-  .left-sidebar, .right-bar { width: 100%; }
+@media (max-width: 1200px) {
+  .main-content { padding: 18px; }
+  .right-bar { width: 100%; }
 }
-</style>
+
+@media (max-width: 992px) {
+  .header { flex-wrap: wrap; gap: 12px; }
+  .search-container { margin: 0; max-width: 100%; }
+  .main-content { flex-direction: column; padding: 14px; }
+  .left-sidebar, .right-bar { width: 100%; }
+}</style>

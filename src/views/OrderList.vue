@@ -66,6 +66,12 @@
                   </el-button>
                   <el-button v-if="order.status === 6" type="info" disabled>退款处理中...</el-button>
                   <el-button
+                    v-if="order.status === 2"
+                    type="warning"
+                    plain
+                    @click="handleEscalateAfterReject(order)"
+                  >申请客服介入</el-button>
+                  <el-button
                     v-if="order.status === 3"
                     type="warning"
                     plain
@@ -120,6 +126,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import request from '@/utils/request'
+import { escalateAfterRejectApi } from '@/api/dispute'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -318,6 +325,27 @@ const handleApproveRefund = (orderId) => {
 const handleRejectRefund = (orderId) => {
   ElMessageBox.confirm('您确定要拒绝买家的退款申请吗？', '拒绝退款', { type: 'warning', confirmButtonText: '残忍拒绝' }).then(() => {
     updateOrderStatus(orderId, 'refund/reject', '已拒绝买家的退款申请')
+  }).catch(() => {})
+}
+
+const handleEscalateAfterReject = (order) => {
+  ElMessageBox.confirm('卖家拒绝退款后，可提交客服介入申请。确认提交吗？', '申请客服介入', { type: 'warning' }).then(async () => {
+    try {
+      const res = await escalateAfterRejectApi({
+        orderId: order.id,
+        reason: '卖家拒绝退款后申请客服介入',
+        buyerEvidence: `订单号:${order.orderNo}`,
+        priority: 2
+      })
+      if (res.code === 200) {
+        ElMessage.success('已提交客服介入，平台将尽快处理')
+        fetchOrders()
+      } else {
+        ElMessage.error(res.message || '提交失败')
+      }
+    } catch (e) {
+      ElMessage.error('提交客服介入失败')
+    }
   }).catch(() => {})
 }
 

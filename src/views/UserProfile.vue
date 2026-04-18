@@ -215,7 +215,17 @@
 
       <div class="messages-header" v-if="activeTab === 'messages'">
         <h2 class="content-title">私信</h2>
-        <el-button type="primary" plain @click="goBack"><el-icon><ArrowLeft /></el-icon> 返回商城首页</el-button>
+        <div class="messages-header-actions">
+          <el-button
+            v-if="returnGoodsId"
+            type="warning"
+            plain
+            @click="goBackToGoods"
+          >
+            <el-icon><ArrowLeft /></el-icon> 返回商品页
+          </el-button>
+          <el-button type="primary" plain @click="goBack"><el-icon><ArrowLeft /></el-icon> 返回商城首页</el-button>
+        </div>
       </div>
 
       <div v-if="activeTab === 'messages'" class="messages-section">
@@ -245,7 +255,17 @@
               <el-empty description="选择左侧联系人开始聊天" />
             </div>
             <template v-else>
-              <div class="chat-header">与 {{ chatTargetUser?.username }} 的对话</div>
+              <div class="chat-header">
+                <span>与 {{ chatTargetUser?.username }} 的对话</span>
+                <el-button
+                  v-if="canSendGoodsCard"
+                  type="warning"
+                  size="small"
+                  plain
+                  @click="sendGoodsCardMessage"
+                >发送商品信息</el-button>
+              </div>
+              <div v-if="goodsPromptText" class="goods-chat-prompt">{{ goodsPromptText }}</div>
               <div class="msg-list" ref="msgListRef">
                 <div v-if="chatLoading" class="loading-tip">加载中...</div>
                 <div
@@ -255,7 +275,7 @@
                   :class="msg.senderId === userStore.userId ? 'msg-right' : 'msg-left'"
                 >
                   <el-avatar v-if="msg.senderId !== userStore.userId" :src="getFullAvatarUrl(chatTargetUser?.avatar)" size="small" class="msg-avatar" />
-                  <div class="msg-bubble" v-html="msg.content"></div>
+                  <div class="msg-bubble" :class="{ 'msg-bubble-card': isGoodsCardMessage(msg) }" v-html="msg.content"></div>
                   <el-avatar v-if="msg.senderId === userStore.userId" :src="getFullAvatarUrl(form.avatar)" size="small" class="msg-avatar" />
                 </div>
                 <div v-if="chatMessages.length === 0 && !chatLoading" class="empty-tip">发送第一条消息吧～</div>
@@ -266,7 +286,6 @@
                     v-model:content="chatInput"
                     content-type="html"
                     :options="quillOptions"
-                    @keydown.enter.exact.prevent="sendChatMsg"
                   />
                 </div>
                 <el-button type="primary" @click="sendChatMsg" :disabled="!chatConnected">发送</el-button>
@@ -315,10 +334,10 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import { useUserStore } from '@/store/user'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { Client } from '@stomp/stompjs'
 import SockJS from 'sockjs-client'
 import { QuillEditor, Quill } from '@vueup/vue-quill'
@@ -329,6 +348,7 @@ Quill.register('modules/emoji', Emoji)
 import { User, EditPen, Star, Goods, ArrowLeft, Plus, Refresh, CollectionTag, ChatDotRound } from '@element-plus/icons-vue'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 
 const activeTab = ref('info')
@@ -449,6 +469,7 @@ onMounted(async () => {
   await loadFollowingUsers()
   await loadChatSessions()
   connectChatWs()
+  await initMessageContextFromRoute()
 })
 
 // 标签页切换逻辑
@@ -458,6 +479,10 @@ const handleSelect = (key) => {
   if (key === 'messages') {
     loadFollowingUsers()
     loadChatSessions()
+  }
+  if (key !== 'messages') {
+    returnGoodsId.value = ''
+    pendingGoodsCard.value = null
   }
 }
 
@@ -517,7 +542,7 @@ const handleAvatarChange = async (e) => {
     const res = await axios.post('/api/upload/avatar', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
-    form.avatar = res.data
+    form.avatar = typeof res.data?.data === 'string' ? res.data.data : ''
     ElMessage.success('头像上传成功')
   } catch (err) {
     ElMessage.error('头像上传失败')
@@ -551,7 +576,7 @@ const editPost = (id) => router.push(`/goods/edit/${id}`)
 const goToUser = (id) => router.push(`/user/${id}`)
 
 const getFullAvatarUrl = (path) => {
-  if (!path) return ''
+  if (typeof path !== 'string' || !path) return ''
   return path.startsWith('http') ? path : `http://localhost:8080${path}`
 }
 
@@ -565,8 +590,32 @@ const chatConnected = ref(false)
 const msgListRef = ref(null)
 const chatSessions = ref([])
 const chatUnreadTotal = ref(0)
+const returnGoodsId = ref('')
+const pendingGoodsCard = ref(null)
 let stompClient = null
 let localIdCounter = 0
+
+const normalizeGoodsContext = () => {
+  const goodsId = route.query.fromGoodsId ? String(route.query.fromGoodsId) : ''
+  if (!goodsId) return null
+  const title = route.query.fromGoodsTitle ? String(route.query.fromGoodsTitle) : '商品'
+  const priceRaw = route.query.fromGoodsPrice
+  const image = route.query.fromGoodsImage ? String(route.query.fromGoodsImage) : ''
+  const price = priceRaw !== undefined && priceRaw !== null && String(priceRaw) !== '' ? String(priceRaw) : '面议'
+  return { goodsId, title, price, image }
+}
+
+const buildGoodsCardHtml = (goodsCtx) => {
+  const goodsUrl = `${window.location.origin}/goods/${goodsCtx.goodsId}`
+  const safeTitle = goodsCtx.title.replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const imagePart = goodsCtx.image ? `<img src="${goodsCtx.image}" style="width:52px;height:52px;border-radius:8px;object-fit:cover;" />` : '<div style="width:52px;height:52px;border-radius:8px;background:#f2f3f5;display:flex;align-items:center;justify-content:center;color:#909399;font-size:12px;">商品</div>'
+  return `<div class="goods-chat-card" data-goods-id="${goodsCtx.goodsId}"><a href="${goodsUrl}" target="_blank" rel="noopener noreferrer" style="display:flex;gap:10px;text-decoration:none;color:inherit;">${imagePart}<div style="min-width:0;flex:1;"><div style="font-size:13px;color:#909399;">咨询商品</div><div style="font-size:14px;font-weight:600;color:#303133;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${safeTitle}</div><div style="margin-top:2px;font-size:13px;color:#ff5000;">¥${goodsCtx.price}</div></div></a></div>`
+}
+
+const goBackToGoods = () => {
+  if (!returnGoodsId.value) return
+  router.push(`/goods/${returnGoodsId.value}`)
+}
 
 const quillOptions = {
   theme: 'snow',
@@ -596,6 +645,64 @@ const contactsList = computed(() => {
   return [...chatSessions.value, ...followOnly]
 })
 
+const isGoodsCardMessage = (msg) => {
+  const content = String(msg?.content || '')
+  return content.includes('class="goods-chat-card"') || content.includes("class='goods-chat-card'")
+}
+
+const canSendGoodsCard = computed(() => {
+  return !!(pendingGoodsCard.value && chatTargetId.value && chatConnected.value)
+})
+
+const goodsPromptText = computed(() => {
+  if (!pendingGoodsCard.value) return ''
+  return `当前浏览商品：${pendingGoodsCard.value.title}，点击"发送商品信息"即可发给卖家。`
+})
+
+const sendGoodsCardMessage = () => {
+  if (!pendingGoodsCard.value || !chatConnected.value || !chatTargetId.value) return
+  const content = buildGoodsCardHtml(pendingGoodsCard.value)
+  const localMsg = {
+    _localId: ++localIdCounter,
+    senderId: userStore.userId,
+    receiverId: chatTargetId.value,
+    content,
+    createTime: new Date().toISOString()
+  }
+  chatMessages.value.push(localMsg)
+  scrollToBottom()
+  stompClient.publish({ destination: '/app/chat.send', body: JSON.stringify({ receiverId: chatTargetId.value, content }) })
+  ElMessage.success('商品信息已发送')
+}
+
+const initMessageContextFromRoute = async () => {
+  const tab = route.query.tab ? String(route.query.tab) : ''
+  const chatUserId = route.query.chatUserId ? Number(route.query.chatUserId) : null
+  const goodsCtx = normalizeGoodsContext()
+
+  if (tab === 'messages') activeTab.value = 'messages'
+  if (goodsCtx) {
+    returnGoodsId.value = goodsCtx.goodsId
+    pendingGoodsCard.value = goodsCtx
+  }
+
+  if (!chatUserId) return
+
+  let targetContact = contactsList.value.find(c => Number(c.userId) === chatUserId)
+  if (!targetContact) {
+    await loadFollowingUsers()
+    await loadChatSessions()
+    targetContact = contactsList.value.find(c => Number(c.userId) === chatUserId)
+  }
+
+  if (targetContact) {
+    await openChatWith(targetContact)
+  } else {
+    chatTargetId.value = chatUserId
+    chatTargetUser.value = { id: chatUserId, username: `用户${chatUserId}`, avatar: '' }
+    await loadChatHistory()
+  }
+}
 const loadChatSessions = async () => {
   try {
     const res = await axios.get('/api/chat/sessions', {
@@ -683,9 +790,9 @@ const openChatWith = async (contact) => {
 }
 
 const sendChatMsg = () => {
-  // 去掉空白内容（quill 空内容为 <p><br></p>）
   const stripped = chatInput.value.replace(/<[^>]+>/g, '').trim()
-  if (!stripped || !chatConnected.value) return
+  const hasImage = /<img\b/i.test(chatInput.value)
+  if ((!stripped && !hasImage) || !chatConnected.value) return
   const content = chatInput.value
   const localMsg = { _localId: ++localIdCounter, senderId: userStore.userId, receiverId: chatTargetId.value, content, createTime: new Date().toISOString() }
   chatMessages.value.push(localMsg)
@@ -731,8 +838,16 @@ onUnmounted(() => { disconnectChatWs() })
 :deep(.el-descriptions__title) { font-size: 18px; font-weight: 600; color: #303133; }
 
 .messages-section { height: calc(100vh - 260px); min-height: 500px; }
-.messages-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 2px solid #f0f2f5; padding-bottom: 15px; }
-.messages-layout { display: flex; height: 100%; border: 1px solid #ebeef5; border-radius: 8px; overflow: hidden; }
+.messages-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+  border-bottom: 2px solid #f0f2f5;
+  padding-bottom: 15px;
+}
+.messages-header-actions { display: flex; gap: 8px; }
+.messages-layout { display: flex; height: 100%; border: 1px solid #ebeef5; border-radius: 8px; overflow: visible; }
 .contacts-panel { width: 200px; flex-shrink: 0; border-right: 1px solid #ebeef5; overflow-y: auto; background: #fafafa; }
 .contacts-title { padding: 14px 16px; font-weight: bold; font-size: 14px; color: #303133; border-bottom: 1px solid #ebeef5; }
 .no-contacts { padding: 20px; font-size: 13px; color: #909399; text-align: center; }
@@ -740,25 +855,85 @@ onUnmounted(() => { disconnectChatWs() })
 .contact-item:hover { background: #f0f2f5; }
 .contact-item.active { background: #e6f0ff; }
 .contact-name { font-size: 14px; color: #303133; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.chat-panel { flex: 1; display: flex; flex-direction: column; overflow: visible; }
 .chat-placeholder { display: flex; align-items: center; justify-content: center; height: 100%; }
-.chat-header { padding: 12px 16px; font-weight: bold; font-size: 14px; border-bottom: 1px solid #ebeef5; background: #fff; }
-.msg-list { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: #f5f7fa; }
-.msg-row { display: flex; align-items: flex-end; gap: 8px; }
-.msg-left { flex-direction: row; }
-.msg-right { flex-direction: row-reverse; }
-.msg-bubble { max-width: 60%; padding: 8px 12px; border-radius: 12px; font-size: 14px; line-height: 1.5; word-break: break-word; }
-.msg-left .msg-bubble { background: #fff; color: #303133; border-bottom-left-radius: 4px; }
-.msg-right .msg-bubble { background: #409eff; color: #fff; border-bottom-right-radius: 4px; }
+.chat-header {
+  padding: 12px 16px;
+  font-weight: bold;
+  font-size: 14px;
+  border-bottom: 1px solid #ebeef5;
+  background: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.goods-chat-prompt {
+  margin: 8px 16px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #8a5b1f;
+  background: #fff7e6;
+  border: 1px solid #ffe0a3;
+}
+.msg-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #f5f7fa;
+}
+.msg-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.msg-left { justify-content: flex-start; }
+.msg-right { justify-content: flex-end; }
+.msg-bubble {
+  max-width: min(72%, 560px);
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msg-left .msg-bubble { background: #fff; color: #303133; border-top-left-radius: 4px; }
+.msg-right .msg-bubble { background: #409eff; color: #fff; border-top-right-radius: 4px; }
 .msg-avatar { flex-shrink: 0; }
-.chat-input-area { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #ebeef5; background: #fff; align-items: flex-end; }
-.quill-wrapper { flex: 1; }
-.quill-wrapper :deep(.ql-container) { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; max-height: 160px; overflow-y: auto; font-size: 14px; }
-.quill-wrapper :deep(.ql-toolbar) { border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 4px 8px; }
-.quill-wrapper :deep(.ql-editor) { min-height: 60px; max-height: 120px; overflow-y: auto; padding: 8px 12px; }
-.quill-wrapper :deep(.ql-editor p) { margin: 0; }
-.msg-bubble :deep(img) { max-width: 200px; border-radius: 6px; display: block; margin-top: 4px; }
 .msg-bubble :deep(p) { margin: 0; }
+.chat-input-area { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #ebeef5; background: #fff; align-items: stretch; }
+.quill-wrapper { flex: 1; }
+.quill-wrapper :deep(.ql-container) { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; max-height: min(260px, 36vh); overflow-y: auto; font-size: 14px; }
+.quill-wrapper :deep(.ql-toolbar) { border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 4px 8px; }
+.quill-wrapper :deep(.ql-editor) { min-height: 60px; max-height: min(220px, 30vh); overflow-y: auto; padding: 8px 12px; }
+.quill-wrapper :deep(.ql-editor p) { margin: 0; }
+.msg-bubble :deep(.goods-chat-card) {
+  width: min(320px, 100%);
+  max-width: 100%;
+  padding: 2px;
+  background: #fff8f2;
+  border: 1px solid #ffd8bf;
+  border-radius: 10px;
+}
+.msg-left .msg-bubble :deep(.goods-chat-card) {
+  background: #fff8f2;
+  border-color: #ffd8bf;
+}
+.msg-right .msg-bubble :deep(.goods-chat-card) {
+  background: #fff8f2;
+  border-color: #ffd8bf;
+}
+.msg-right .msg-bubble.msg-bubble-card {
+  color: #303133;
+  background: transparent;
+}
 .connect-tip { text-align: center; font-size: 12px; color: #909399; padding: 4px; background: #fff; }
 .menu-notify-badge {
   background: #f56c6c;

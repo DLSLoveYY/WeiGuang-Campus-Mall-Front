@@ -34,6 +34,21 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
+            <el-form-item label="商品新旧" prop="conditionLevel">
+              <el-select v-model="form.conditionLevel" placeholder="请选择新旧度" style="width: 100%;">
+                <el-option label="全新" value="全新" />
+                <el-option label="99新" value="99新" />
+                <el-option label="95新" value="95新" />
+                <el-option label="9成新" value="9成新" />
+                <el-option label="8成新" value="8成新" />
+                <el-option label="有明显使用痕迹" value="有明显使用痕迹" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-row :gutter="20">
+          <el-col :span="24">
             <el-form-item label="交易方式" prop="deliveryType">
               <el-radio-group v-model="form.deliveryType">
                 <el-radio value="自提">自提</el-radio>
@@ -96,6 +111,8 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const goodsId = route.params.id
+const isAdminMode = route.query.admin === '1' && userStore.isAdmin
+const fromMenu = route.query.from || 'goods'
 
 const formRef = ref(null)
 const form = ref({
@@ -103,6 +120,7 @@ const form = ref({
   price: undefined,
   originalPrice: undefined,
   category: '数码电子',
+  conditionLevel: '9成新',
   deliveryType: '校园面交',
   coverImg: '',
   content: ''
@@ -111,7 +129,8 @@ const form = ref({
 const rules = {
   title: [{ required: true, message: '请输入商品标题', trigger: 'blur' }],
   price: [{ required: true, message: '请输入二手价', trigger: 'blur' }],
-  coverImg: [{ required: true, message: '请上传商品封面', trigger: 'change' }]
+  coverImg: [{ required: true, message: '请上传商品封面', trigger: 'change' }],
+  conditionLevel: [{ required: true, message: '请选择商品新旧度', trigger: 'change' }]
 }
 
 const editorRoot = ref(null)
@@ -155,15 +174,17 @@ const loadGoodsData = async () => {
     const json = await res.json()
     if (res.ok && (json.code === 200 || json.data)) {
       const data = json.data || json
-      
+      const goodsData = data.goods || data
+
       // 数据映射回显
-      form.value.title = data.title
-      form.value.price = data.price
-      form.value.originalPrice = data.originalPrice
-      form.value.category = data.category || '数码电子'
-      form.value.deliveryType = data.deliveryMethod || '校园面交'
-      form.value.coverImg = getFirstImage(data)
-      form.value.content = data.description || ''
+      form.value.title = goodsData.title
+      form.value.price = goodsData.price
+      form.value.originalPrice = goodsData.originalPrice
+      form.value.category = goodsData.category || '数码电子'
+      form.value.conditionLevel = goodsData.conditionLevel || goodsData.condition_level || '9成新'
+      form.value.deliveryType = goodsData.deliveryMethod || '校园面交'
+      form.value.coverImg = getFirstImage(goodsData)
+      form.value.content = goodsData.description || ''
 
       // 初始化编辑器并填充内容
       editorInstance = new Editor({
@@ -240,14 +261,16 @@ const submitEdit = async () => {
         price: form.value.price,
         originalPrice: form.value.originalPrice,
         category: form.value.category,
+        conditionLevel: form.value.conditionLevel,
         deliveryMethod: form.value.deliveryType,
         images: form.value.coverImg,
         description: form.value.content
       }
 
-      // 假设后端的更新接口为 /api/goods/update
-      const res = await fetch('/api/goods/update', {
-        method: 'PUT', // 如果你的后端是 POST，请改成 POST
+      const endpoint = isAdminMode ? '/api/admin/goods/update' : '/api/goods/update'
+      const method = isAdminMode ? 'PUT' : 'PUT'
+      const res = await fetch(endpoint, {
+        method,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${userStore.token}`
@@ -257,7 +280,11 @@ const submitEdit = async () => {
       const json = await res.json()
       if (res.ok && json.code === 200) {
         ElMessage.success('商品信息修改成功')
-        router.push(`/goods/${goodsId}`) // 修改成功后跳回该商品的详情页
+        if (isAdminMode) {
+          router.push('/admin')
+        } else {
+          router.push(`/goods/${goodsId}`)
+        }
       } else {
         ElMessage.error(json.message || '修改失败')
       }
@@ -269,7 +296,12 @@ const submitEdit = async () => {
 }
 
 const cancel = () => {
-  router.push(`/goods/${goodsId}`) // 取消修改也跳回详情页
+  if (isAdminMode) {
+    localStorage.setItem('adminActiveMenu', fromMenu)
+    router.push('/admin')
+  } else {
+    router.push(`/goods/${goodsId}`)
+  }
 }
 
 onMounted(() => {
@@ -297,6 +329,8 @@ onBeforeUnmount(() => {
   padding: 10px;
   border-radius: 8px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
 }
 .button-align-right {
   display: flex;
