@@ -36,9 +36,8 @@
 
 <script setup>
 import { marked } from 'marked'
-import { ElMessage } from 'element-plus'
-import { computed } from 'vue'
 import { useUserStore } from '@/store/user'
+import { toStaticUrl } from '@/utils/url'
 
 const props = defineProps({
   comment: Object,
@@ -51,8 +50,7 @@ const userStore = useUserStore()
 const formatTime = (str) => str?.replace('T', ' ').slice(0, 19)
 
 // 获取头像地址
-const getAvatarUrl = (path) =>
-  path?.startsWith('http') ? path : `http://localhost:8080${path}`
+const getAvatarUrl = (path) => toStaticUrl(path)
 
 // 提取纯文本摘要，隐藏图片
 const extractPlainText = (markdown) => {

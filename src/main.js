@@ -7,6 +7,7 @@ import 'element-plus/dist/index.css'
 import './style.css'
 import axios from 'axios'
 import { useUserStore } from '@/store/user'
+import { toApiUrl } from '@/utils/url'
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -17,7 +18,7 @@ app.use(ElementPlus)
 // ✅ 现在再使用 userStore
 const token = localStorage.getItem('token')
 if (token) {
-  fetch('http://localhost:8080/api/user/me', {
+  fetch(toApiUrl('/api/user/me'), {
     headers: {
       Authorization: `Bearer ${token}`
     }

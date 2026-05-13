@@ -207,9 +207,9 @@ const searchPosts = async () => {
 
     let url = '';
     if (activeMenu.value === 'review') {
-      url = `http://localhost:8080/api/checkPost/search?${params.toString()}`;
+      url = `/api/checkPost/search?${params.toString()}`;
     } else {
-      url = `http://localhost:8080/api/post/search?${params.toString()}`;
+      url = `/api/post/search?${params.toString()}`;
     }
 
     const response = await fetch(url, {
@@ -261,7 +261,7 @@ const searchUsers = async () => {
       size: pageSize
     })
 
-    const url = `http://localhost:8080/api/admin/userSearch?${params.toString()}`
+    const url = `/api/admin/userSearch?${params.toString()}`
     const response = await fetch(url, {
       headers: {
         Authorization: `Bearer ${localStorage.getItem('adminToken')}`
@@ -307,13 +307,13 @@ const initEditor = () => {
         addImageBlobHook: async (blob, callback) => {
           const formData = new FormData()
           formData.append('file', blob)
-          const res = await fetch('http://localhost:8080/api/upload', {
+          const res = await fetch('/api/upload', {
             method: 'POST',
             body: formData
           })
           const json = await res.json()
           if (json.url) {
-            callback(`http://localhost:8080${json.url}`, blob.name)
+            callback(json.url, blob.name)
           } else {
             ElMessage.error('上传失败')
           }
@@ -333,7 +333,7 @@ const submitAnnouncement = async () => {
   }
 
   try {
-    const res = await fetch('http://localhost:8080/api/admin/announce', {
+    const res = await fetch('/api/admin/announce', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -389,13 +389,13 @@ const fetchData = async (type) => {
         await searchCheckPosts()
         return
       }
-      url = `http://localhost:8080/api/checkPost/page?page=${currentPage.value}&size=${pageSize}`
+      url = `/api/checkPost/page?page=${currentPage.value}&size=${pageSize}`
     }
 
 
-  if (type === 'review') url = `http://localhost:8080/api/checkPost/page?page=${currentPage.value}&size=${pageSize}`
-  if (type === 'posts') url = `http://localhost:8080/api/admin/post/adminPage?page=${currentPage.value}&size=${pageSize}`
-  if (type === 'users') url = `http://localhost:8080/api/admin/userPage?page=${currentPage.value}&size=${pageSize}`
+  if (type === 'review') url = `/api/checkPost/page?page=${currentPage.value}&size=${pageSize}`
+  if (type === 'posts') url = `/api/admin/post/adminPage?page=${currentPage.value}&size=${pageSize}`
+  if (type === 'users') url = `/api/admin/userPage?page=${currentPage.value}&size=${pageSize}`
 
   try {
     const response = await fetch(url, {
@@ -430,7 +430,7 @@ onMounted(() => {
 // 操作函数
 const approve = async (id) => {
   try {
-    const res = await fetch('http://localhost:8080/api/checkPost/approve', {
+    const res = await fetch('/api/checkPost/approve', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -452,7 +452,7 @@ const approve = async (id) => {
 
 const remove = async (id) => {
   try {
-    const res = await fetch('http://localhost:8080/api/checkPost/delete', {
+    const res = await fetch('/api/checkPost/delete', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -474,7 +474,7 @@ const remove = async (id) => {
 
 const deletePost = async (id) => {
   try {
-    const res = await fetch('http://localhost:8080/api/admin/deletePost', {
+    const res = await fetch('/api/admin/deletePost', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -496,7 +496,7 @@ const deletePost = async (id) => {
 
 const toggleFeatured = async (id, currentStatus) => {
   try {
-    const res = await fetch('http://localhost:8080/api/admin/toggleFeatured', {
+    const res = await fetch('/api/admin/toggleFeatured', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -518,7 +518,7 @@ const toggleFeatured = async (id, currentStatus) => {
 
 const setAdmin = async (username) => {
   try {
-    const res = await fetch('http://localhost:8080/api/admin/makeAdmin', {
+    const res = await fetch('/api/admin/makeAdmin', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -540,7 +540,7 @@ const setAdmin = async (username) => {
 
 const unsetAdmin = async (username) => {
   try {
-    const res = await fetch('http://localhost:8080/api/admin/unsetAdmin', {
+    const res = await fetch('/api/admin/unsetAdmin', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -562,7 +562,7 @@ const unsetAdmin = async (username) => {
 
 const banUser = async (username) => {
   try {
-    const res = await fetch('http://localhost:8080/api/admin/ban', {
+    const res = await fetch('/api/admin/ban', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -584,7 +584,7 @@ const banUser = async (username) => {
 
 const unbanUser = async (username) => {
   try {
-    const res = await fetch('http://localhost:8080/api/admin/unban', {
+    const res = await fetch('/api/admin/unban', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

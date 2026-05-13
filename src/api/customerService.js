@@ -16,6 +16,10 @@ export const appendCaseActionApi = (id, payload) => {
   return request.post(`/api/cs/case/${id}/action`, payload).then(res => res.data)
 }
 
+export const createUserRequestApi = (payload) => {
+  return request.post('/api/cs/case/request', payload).then(res => res.data)
+}
+
 export const listAdminCasesApi = (params) => {
   return request.get('/api/cs/case/admin/list', { params }).then(res => res.data)
 }
@@ -26,4 +30,8 @@ export const assignCaseApi = (id, adminId) => {
 
 export const resolveCaseApi = (id, payload) => {
   return request.put(`/api/cs/case/admin/${id}/resolve`, payload).then(res => res.data)
+}
+
+export const closeCaseApi = (id, payload) => {
+  return request.put(`/api/cs/case/admin/${id}/close`, payload).then(res => res.data)
 }

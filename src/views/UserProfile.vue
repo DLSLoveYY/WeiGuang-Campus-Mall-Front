@@ -22,7 +22,7 @@
         <el-icon><Goods /></el-icon>
         <span>我的闲置</span>
       </el-menu-item>
-      <el-menu-item index="favorites" @click="router.push('/favorites')">
+      <el-menu-item index="favorites">
         <el-icon><CollectionTag /></el-icon>
         <span>我的收藏</span>
       </el-menu-item>
@@ -30,6 +30,14 @@
         <el-icon><ChatDotRound /></el-icon>
         <span>私信</span>
         <span v-if="chatUnreadTotal > 0" class="menu-notify-badge">{{ chatUnreadTotal > 99 ? '99+' : chatUnreadTotal }}</span>
+      </el-menu-item>
+      <el-menu-item index="addresses">
+        <el-icon><CollectionTag /></el-icon>
+        <span>地址簿</span>
+      </el-menu-item>
+      <el-menu-item index="ledger">
+        <el-icon><CollectionTag /></el-icon>
+        <span>资金流水</span>
       </el-menu-item>
     </el-menu>
 
@@ -43,7 +51,7 @@
 
       <div v-if="activeTab === 'info'" class="info-section">
         <div class="user-card">
-          <img :src="getFullAvatarUrl(form.avatar) || '/default-avatar.png'" alt="头像" class="main-avatar" />
+          <img :src="getFullAvatarUrl(form.avatar) || '/uploads/default-avatar.png'" alt="头像" class="main-avatar" />
           <div class="user-brief">
             <h3>{{ form.username }}</h3>
             <p class="signature">{{ form.signature || '这个人很懒，还没写个性签名~' }}</p>
@@ -52,11 +60,12 @@
             <div class="asset-item" style="align-items: flex-start;">
               <span class="asset-label">账户余额</span>
               <div style="display: flex; align-items: center; gap: 10px;">
-                <span class="asset-value money">￥{{ form.balance != null ? Number(form.balance).toFixed(2) : '0.00' }}</span>
+                <span class="asset-value money">￥{{ accountBalance.availableBalance }}</span>
                 <el-button type="primary" link size="small" @click="loadUserInfo" title="刷新余额">
                   <el-icon><Refresh /></el-icon>
                 </el-button>
               </div>
+              <div style="font-size: 12px; color: #909399; margin-top: 4px;">冻结金额：￥{{ accountBalance.frozenBalance }}</div>
               <div style="margin-top: 8px; display: flex; gap: 8px;">
                 <el-button type="success" size="small" plain @click="showRechargeDialog = true">充值</el-button>
                 <el-button type="warning" size="small" plain @click="showWithdrawDialog = true">提现</el-button>
@@ -141,7 +150,28 @@
             <el-input v-model="form.wechatId" placeholder="请输入微信号" />
           </el-form-item>
           <el-form-item label="宿舍/住址">
-            <el-input v-model="form.dormBuilding" placeholder="例如：梅园1栋301 (方便买家上门自提)" />
+            <div class="address-bind">
+              <el-input v-model="form.dormBuilding" placeholder="例如：梅园1栋301 (方便买家面交)" />
+              <el-select
+                v-model="selectedAddressId"
+                clearable
+                filterable
+                :loading="addressLoading"
+                placeholder="从地址簿选择"
+                @change="applyAddressFromBook"
+              >
+                <el-option
+                  v-for="addr in addressOptions"
+                  :key="addr.id"
+                  :label="formatAddressText(addr)"
+                  :value="addr.id"
+                />
+              </el-select>
+              <div class="address-actions">
+                <el-button plain size="default" @click="applyDefaultAddress" :disabled="addressOptions.length === 0">使用默认地址</el-button>
+                <el-button plain size="default" :loading="locatingDormAddress" @click="fillDormByCurrentLocation">定位填写当前地址</el-button>
+              </div>
+            </div>
           </el-form-item>
 
           <el-divider content-position="left">安全设置</el-divider>
@@ -172,45 +202,126 @@
       </div>
 
       <div v-if="activeTab === 'myposts'">
-        <el-table :data="myPosts" border style="width: 100%;" header-row-class-name="table-header">
-          <el-table-column prop="title" label="商品标题" show-overflow-tooltip />
-          
-          <el-table-column label="价格" width="120" align="center">
-            <template #default="scope">
-              <span style="color: #ff5000; font-weight: bold;">¥ {{ scope.row.price }}</span>
-            </template>
-          </el-table-column>
+        <el-empty v-if="myPosts.length === 0" description="你还没有发布闲置物品哦" />
+        <div v-else class="product-grid">
+          <div v-for="goods in myPosts" :key="goods.id" class="product-card" @click="goToPost(goods.id)">
+            <div class="product-image-wrapper">
+              <img :src="getFirstImage(goods)" alt="商品图片" class="product-image" />
+              <div v-if="goods.status === 3" class="sold-stamp">卖掉了</div>
+            </div>
 
-          <el-table-column label="状态" width="100" align="center">
-            <template #default="scope">
-              <el-tag :type="scope.row.status === 1 ? 'success' : 'info'">
-                {{ scope.row.status === 1 ? '在售中' : (scope.row.status === 3 ? '已售出' : '其他') }}
-              </el-tag>
-            </template>
-          </el-table-column>
+            <div class="product-info">
+              <h3 class="product-title">{{ goods.title }}</h3>
 
-          <el-table-column label="发布时间" width="160" align="center">
+              <div class="product-badges">
+                <span v-if="isExcellentSeller(goods)" class="badge-credit">卖家信用优秀</span>
+                <span v-for="(method, idx) in getDeliveryMethods(goods)" :key="`${goods.id}-dm-${idx}`" class="badge-delivery">
+                  {{ method }}
+                </span>
+              </div>
+
+              <div class="product-price-row">
+                <div class="price-main">
+                  <span class="price-symbol">¥</span>
+                  <span class="price-current">{{ goods.price != null ? goods.price : '面议' }}</span>
+                  <span v-if="goods.originalPrice" class="price-original">¥{{ goods.originalPrice }}</span>
+                </div>
+                <span class="badge-want price-want">{{ goods.favoritesCount || 0 }}人想要</span>
+              </div>
+
+              <div class="product-condition">
+                <el-tag size="small" :type="getConditionTagType(goods.conditionLevel || goods.condition_level)" effect="dark">
+                  {{ goods.conditionLevel || goods.condition_level || '成色未知' }}
+                </el-tag>
+              </div>
+
+              <div class="product-meta">
+                <span>发布时间 {{ formatTime(goods.createTime || goods.create_time) }}</span>
+                <span>👀 {{ goods.viewCount || 0 }} | ❤️ {{ goods.favoritesCount || 0 }}</span>
+              </div>
+
+              <div class="product-actions" @click.stop>
+                <el-button size="small" @click="goToPost(goods.id)">查看</el-button>
+                <el-button size="small" type="primary" plain :disabled="goods.status !== 1" @click="editPost(goods.id)">编辑</el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="activeTab === 'favorites'">
+        <el-empty v-if="favoriteList.length === 0" description="还没有收藏任何宝贝哦，快去逛逛吧~">
+          <el-button type="primary" @click="router.push('/shopping')">去商城逛逛</el-button>
+        </el-empty>
+        <div v-else class="product-grid">
+          <div v-for="goods in favoriteList" :key="goods.id" class="product-card" @click="goToPost(goods.id)">
+            <div class="product-image-wrapper">
+              <img :src="getFirstImage(goods)" alt="商品图片" class="product-image" />
+              <div v-if="goods.status === 3" class="sold-stamp">卖掉了</div>
+            </div>
+
+            <div class="product-info">
+              <h3 class="product-title">{{ goods.title }}</h3>
+
+              <div class="product-badges">
+                <span v-if="isExcellentSeller(goods)" class="badge-credit">卖家信用优秀</span>
+                <span v-for="(method, idx) in getDeliveryMethods(goods)" :key="`${goods.id}-fav-dm-${idx}`" class="badge-delivery">
+                  {{ method }}
+                </span>
+              </div>
+
+              <div class="product-price-row">
+                <div class="price-main">
+                  <span class="price-symbol">¥</span>
+                  <span class="price-current">{{ goods.price != null ? goods.price : '面议' }}</span>
+                  <span v-if="goods.originalPrice" class="price-original">¥{{ goods.originalPrice }}</span>
+                </div>
+                <span class="badge-want price-want">{{ goods.favoritesCount || 0 }}人想要</span>
+              </div>
+
+              <div class="product-condition">
+                <el-tag size="small" :type="getConditionTagType(goods.conditionLevel || goods.condition_level)" effect="dark">
+                  {{ goods.conditionLevel || goods.condition_level || '成色未知' }}
+                </el-tag>
+              </div>
+
+              <div class="product-meta">
+                <span>{{ goods.category || '未分类' }}</span>
+                <span>👀 {{ goods.viewCount || 0 }} | ❤️ {{ goods.favoritesCount || 0 }}</span>
+              </div>
+
+              <div class="product-actions" @click.stop>
+                <el-button size="small" type="primary" plain @click="goToPost(goods.id)">查看详情</el-button>
+                <el-button size="small" type="danger" plain @click="cancelFavorite(goods.id)">取消收藏</el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="activeTab === 'ledger'" class="ledger-section">
+        <el-table :data="ledgerList" border style="width: 100%;" empty-text="暂无流水记录">
+          <el-table-column prop="bizType" label="业务类型" width="140" />
+          <el-table-column prop="actionType" label="动作" width="120" />
+          <el-table-column label="变动金额" width="140">
             <template #default="scope">
-              {{ formatTime(scope.row.createTime || scope.row.create_time) }}
+              <span :style="{ color: Number(scope.row.amount || 0) >= 0 ? '#67c23a' : '#f56c6c' }">
+                {{ Number(scope.row.amount || 0) >= 0 ? '+' : '' }}{{ Number(scope.row.amount || 0).toFixed(2) }}
+              </span>
             </template>
           </el-table-column>
-          
-          <el-table-column prop="viewCount" label="曝光量" width="80" align="center" />
-          <el-table-column prop="favoritesCount" label="收藏数" width="80" align="center" />
-          
-          <el-table-column label="操作" width="180" align="center">
-            <template #default="scope">
-              <el-button size="small" @click="goToPost(scope.row.id)">查看</el-button>
-              <el-button 
-                size="small" 
-                type="primary" 
-                plain 
-                :disabled="scope.row.status !== 1"
-                @click="editPost(scope.row.id)"
-              >编辑</el-button>
-            </template>
+          <el-table-column label="变动后余额" width="160">
+            <template #default="scope">{{ Number(scope.row.afterBalance || 0).toFixed(2) }}</template>
+          </el-table-column>
+          <el-table-column prop="bizNo" label="业务单号" min-width="180" show-overflow-tooltip />
+          <el-table-column label="时间" width="180">
+            <template #default="scope">{{ formatTime(scope.row.createTime) }}</template>
           </el-table-column>
         </el-table>
+      </div>
+
+      <div v-if="activeTab === 'addresses'" class="ledger-section">
+        <AddressBookPanel @changed="handleAddressBookChanged" />
       </div>
 
       <div class="messages-header" v-if="activeTab === 'messages'">
@@ -314,12 +425,12 @@
     </el-dialog>
 
     <el-dialog title="账户提现" v-model="showWithdrawDialog" width="400px" append-to-body>
-      <div style="margin-bottom: 20px; color: #666; font-size: 13px;">当前可提现余额：<span style="color: #ff5000;">￥{{ form.balance?.toFixed(2) || '0.00' }}</span></div>
-      <el-input-number 
-        v-model="moneyAmount" 
-        :min="0.01" 
-        :max="form.balance || 0"
-        :precision="2" 
+      <div style="margin-bottom: 20px; color: #666; font-size: 13px;">当前可提现余额：<span style="color: #ff5000;">￥{{ accountBalance.availableBalance }}</span></div>
+      <el-input-number
+        v-model="moneyAmount"
+        :min="0.01"
+        :max="Number(accountBalance.availableBalance || 0)"
+        :precision="2"
         :step="10" 
         style="width: 100%;" 
         placeholder="请输入提现金额"
@@ -346,6 +457,11 @@ import 'quill-emoji/dist/quill-emoji.css'
 import * as Emoji from 'quill-emoji'
 Quill.register('modules/emoji', Emoji)
 import { User, EditPen, Star, Goods, ArrowLeft, Plus, Refresh, CollectionTag, ChatDotRound } from '@element-plus/icons-vue'
+import { getAccountBalanceApi, getAccountLedgerApi } from '@/api/account'
+import { listAddressApi, reverseGeocodeApi } from '@/api/address'
+import { toSockJsUrl, toStaticUrl } from '@/utils/url'
+import { formatAddressText } from '@/utils/address'
+import AddressBookPanel from '@/components/AddressBookPanel.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -369,11 +485,23 @@ const form = reactive({
   wechatId: '',
   dormBuilding: '',
   creditScore: 100,
-  balance: 0.0
+  balance: 0.0,
+  profileLng: null,
+  profileLat: null
 })
 
 const myPosts = ref([])
+const favoriteList = ref([])
 const followingUsers = ref([])
+const ledgerList = ref([])
+const accountBalance = reactive({
+  availableBalance: '0.00',
+  frozenBalance: '0.00'
+})
+const addressOptions = ref([])
+const addressLoading = ref(false)
+const selectedAddressId = ref(null)
+const locatingDormAddress = ref(false)
 
 const rules = {
   password: [
@@ -386,7 +514,7 @@ const rules = {
 }
 
 const getTabTitle = (tab) => {
-  const titles = { info: '我的档案', edit: '资料设置', follow: '关注卖家', myposts: '我的闲置', messages: '私信' }
+  const titles = { info: '我的档案', edit: '资料设置', follow: '关注卖家', myposts: '我的闲置', favorites: '我的收藏', messages: '私信', addresses: '地址簿', ledger: '资金流水' }
   return titles[tab] || ''
 }
 
@@ -398,18 +526,69 @@ const triggerFileInput = () => {
   fileInputRef.value.click()
 }
 
+const loadAccountSummary = async () => {
+  try {
+    const res = await getAccountBalanceApi()
+    if (res.code === 200) {
+      accountBalance.availableBalance = Number(res.data?.availableBalance || 0).toFixed(2)
+      accountBalance.frozenBalance = Number(res.data?.frozenBalance || 0).toFixed(2)
+    }
+  } catch (e) {
+    accountBalance.availableBalance = Number(form.balance || 0).toFixed(2)
+    accountBalance.frozenBalance = '0.00'
+  }
+}
+
+const normalizeLedgerItem = (item) => {
+  const changeType = String(item.changeType || '').toUpperCase()
+  const amountValue = Number(item.amount || 0)
+  const signedAmount = ['OUT', 'FREEZE'].includes(changeType) ? -Math.abs(amountValue) : Math.abs(amountValue)
+  const actionType = changeType === 'IN'
+    ? '收入'
+    : changeType === 'OUT'
+      ? '支出'
+      : changeType === 'FREEZE'
+        ? '冻结'
+        : changeType === 'UNFREEZE'
+          ? '解冻'
+          : ''
+  const afterBalance = item.balanceAfter ?? item.afterBalance ?? item.balance_after ?? 0
+  const bizNoValue = item.bizNo || (item.id ? String(item.id) : '') || item.idempotencyKey || ''
+  return {
+    ...item,
+    actionType,
+    amount: signedAmount,
+    afterBalance,
+    bizNo: bizNoValue
+  }
+}
+
+const loadLedgerList = async () => {
+  try {
+    const res = await getAccountLedgerApi()
+    if (res.code === 200) {
+      const rawList = Array.isArray(res.data) ? res.data : []
+      ledgerList.value = rawList.map(normalizeLedgerItem)
+    } else {
+      ledgerList.value = []
+    }
+  } catch (e) {
+    ledgerList.value = []
+  }
+}
+
 // 🚀 核心优化：将获取用户信息的逻辑独立出来，方便多次调用
 const loadUserInfo = async () => {
   try {
     const res = await axios.get('/api/user/info', {
-      headers: { Authorization: userStore.token }
+      headers: { Authorization: `Bearer ${userStore.token}` }
     })
     Object.assign(form, res.data)
-    
-    // 如果你的 userStore 里有存 balance，顺便同步一下
+
     if (userStore.balance !== undefined) {
        userStore.balance = res.data.balance
     }
+    await loadAccountSummary()
   } catch (e) {
     ElMessage.error('加载用户信息失败')
   }
@@ -426,7 +605,7 @@ const handleRecharge = async () => {
   isProcessingMoney.value = true
   try {
     const res = await axios.post('/api/user/recharge', { amount: moneyAmount.value }, {
-      headers: { Authorization: userStore.token }
+      headers: { Authorization: `Bearer ${userStore.token}` }
     })
     if (res.data.code === 200) {
       ElMessage.success('充值成功！')
@@ -445,10 +624,11 @@ const handleRecharge = async () => {
 // 提现逻辑
 const handleWithdraw = async () => {
   if (!moneyAmount.value || moneyAmount.value <= 0) return ElMessage.warning('请输入有效的金额')
+  if (moneyAmount.value > Number(accountBalance.availableBalance || 0)) return ElMessage.warning('提现金额超过可用余额')
   isProcessingMoney.value = true
   try {
     const res = await axios.post('/api/user/withdraw', { amount: moneyAmount.value }, {
-      headers: { Authorization: userStore.token }
+      headers: { Authorization: `Bearer ${userStore.token}` }
     })
     if (res.data.code === 200) {
       ElMessage.success(res.data.message)
@@ -476,17 +656,94 @@ onMounted(async () => {
 const handleSelect = (key) => {
   activeTab.value = key
   if (key === 'myposts') loadMyPosts()
+  if (key === 'ledger') loadLedgerList()
+  if (key === 'edit') loadAddressOptions()
   if (key === 'messages') {
     loadFollowingUsers()
     loadChatSessions()
   }
+  if (key === 'favorites') loadMyFavorites()
   if (key !== 'messages') {
     returnGoodsId.value = ''
     pendingGoodsCard.value = null
   }
 }
 
+const loadAddressOptions = async () => {
+  addressLoading.value = true
+  try {
+    const res = await listAddressApi()
+    addressOptions.value = res.code === 200 && Array.isArray(res.data) ? res.data : []
+  } catch (e) {
+    addressOptions.value = []
+  } finally {
+    addressLoading.value = false
+  }
+}
+
+const applyAddressFromBook = (id) => {
+  if (!id) return
+  const selected = addressOptions.value.find(item => item.id === id)
+  if (!selected) return
+  form.dormBuilding = formatAddressText(selected)
+  form.profileLng = selected.longitude != null ? Number(selected.longitude) : null
+  form.profileLat = selected.latitude != null ? Number(selected.latitude) : null
+}
+
+const applyDefaultAddress = () => {
+  if (!addressOptions.value.length) return
+  const preferred = addressOptions.value.find(item => item.isDefault === 1) || addressOptions.value[0]
+  selectedAddressId.value = preferred?.id || null
+  if (preferred) {
+    form.dormBuilding = formatAddressText(preferred)
+    form.profileLng = preferred.longitude != null ? Number(preferred.longitude) : null
+    form.profileLat = preferred.latitude != null ? Number(preferred.latitude) : null
+  }
+}
+
+const handleAddressBookChanged = (list) => {
+  addressOptions.value = Array.isArray(list) ? list : []
+}
+
 // 修改后的 loadMyPosts 方法
+const fillDormByCurrentLocation = async () => {
+  if (!navigator.geolocation) {
+    ElMessage.error('当前浏览器不支持定位功能')
+    return
+  }
+
+  locatingDormAddress.value = true
+  navigator.geolocation.getCurrentPosition(
+    async (position) => {
+      try {
+        const lng = Number(position.coords.longitude)
+        const lat = Number(position.coords.latitude)
+        const res = await reverseGeocodeApi(lng, lat)
+        if (res.code === 200 && res.data) {
+          const { province, city, district, detail } = res.data
+          const regionText = [province, city, district].filter(Boolean).join(' ')
+          const detailText = detail || ''
+          form.dormBuilding = [regionText, detailText].filter(Boolean).join(' ')
+          form.profileLng = lng
+          form.profileLat = lat
+          ElMessage.success('已填充当前定位地址')
+        } else {
+          ElMessage.error(res.message || '定位解析失败')
+        }
+      } catch (e) {
+        ElMessage.error('定位解析失败')
+      } finally {
+        locatingDormAddress.value = false
+      }
+    },
+    () => {
+      locatingDormAddress.value = false
+      ElMessage.error('定位失败，请检查浏览器定位权限')
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+  )
+}
+
 const loadMyPosts = async () => {
   try {
     // 🚀 调用我们刚刚在后端写好的专属接口
@@ -507,10 +764,41 @@ const formatTime = (time) => {
   return time ? time.replace('T', ' ').slice(0, 16) : ''
 }
 
+const loadMyFavorites = async () => {
+  try {
+    const res = await axios.get('/api/goods/favorites/my', {
+      headers: { Authorization: `Bearer ${userStore.token}` }
+    })
+    const json = res.data
+    favoriteList.value = json.code === 200 && Array.isArray(json.data) ? json.data : []
+  } catch (e) {
+    favoriteList.value = []
+    ElMessage.error('加载收藏失败')
+  }
+}
+
+const cancelFavorite = async (goodsId) => {
+  try {
+    await ElMessageBox.confirm('确认取消收藏该商品吗？', '取消收藏', { type: 'warning' })
+    const res = await axios.post(`/api/goods/${goodsId}/favorite`, {}, {
+      headers: { Authorization: `Bearer ${userStore.token}` }
+    })
+    const json = res.data
+    if (json.code === 200) {
+      ElMessage.success('已取消收藏')
+      favoriteList.value = favoriteList.value.filter(g => g.id !== goodsId)
+    } else {
+      ElMessage.error(json.message || '操作失败')
+    }
+  } catch (action) {
+    if (action === 'cancel' || action === 'close') return
+  }
+}
+
 const loadFollowingUsers = async () => {
   try {
     const res = await axios.get('/api/follow/my-following', {
-      headers: { Authorization: userStore.token }
+      headers: { Authorization: `Bearer ${userStore.token}` }
     })
     followingUsers.value = res.data
   } catch (e) {
@@ -522,7 +810,7 @@ const refreshPoints = async () => {
   isRefreshing.value = true
   try {
     const res = await axios.post('/api/user/update-points', {}, {
-      headers: { Authorization: userStore.token }
+      headers: { Authorization: `Bearer ${userStore.token}` }
     })
     await loadUserInfo() // 刷新积分也复用全局的拉取方法
     ElMessage.success(res.data)
@@ -556,7 +844,7 @@ const submit = async () => {
     if (!valid) return
     try {
       const res = await axios.put('/api/user/update', form, {
-        headers: { Authorization: userStore.token }
+        headers: { Authorization: `Bearer ${userStore.token}` }
       })
       if (res.data === '更新成功') {
         ElMessage.success('资料已保存')
@@ -577,7 +865,59 @@ const goToUser = (id) => router.push(`/user/${id}`)
 
 const getFullAvatarUrl = (path) => {
   if (typeof path !== 'string' || !path) return ''
-  return path.startsWith('http') ? path : `http://localhost:8080${path}`
+  return toStaticUrl(path)
+}
+
+const getFirstImage = (goods) => {
+  if (!goods) return '/uploads/default-placeholder.png'
+  const imgs = goods.images || goods.coverImg || goods.cover_img
+  let resultImg = null
+
+  if (imgs) {
+    if (typeof imgs === 'string' && imgs.includes('http')) {
+      resultImg = imgs.split(',')[0]
+    } else {
+      try {
+        const imgArray = JSON.parse(imgs)
+        if (Array.isArray(imgArray) && imgArray.length > 0) resultImg = imgArray[0]
+      } catch (e) {
+        resultImg = String(imgs).split(',')[0]
+      }
+    }
+  } else {
+    const desc = goods.description || goods.content
+    if (desc) {
+      const regex = /!\[.*?\]\((.*?)\)/
+      const match = String(desc).match(regex)
+      if (match) resultImg = match[1]
+    }
+  }
+
+  if (!resultImg) return '/uploads/default-placeholder.png'
+  return toStaticUrl(resultImg)
+}
+
+const getConditionTagType = (condition) => {
+  const text = (condition || '').toString()
+  if (!text) return 'info'
+  if (text.includes('全新') || text.includes('99')) return 'success'
+  if (text.includes('95') || text.includes('9成新') || text.includes('9 成新')) return ''
+  if (text.includes('8成新') || text.includes('8 成新')) return 'warning'
+  if (text.includes('有明显') || text.includes('痕迹')) return 'danger'
+  if (text.includes('未知')) return 'info'
+  return 'info'
+}
+
+const getDeliveryMethods = (goods) => {
+  const raw = goods?.deliveryMethods || goods?.deliveryMethod || ''
+  if (Array.isArray(raw)) return raw.filter(Boolean)
+  if (!raw) return []
+  return String(raw).split(',').map(item => item.trim()).filter(Boolean)
+}
+
+const isExcellentSeller = (goods) => {
+  const score = Number(goods?.sellerCreditScore ?? form.creditScore)
+  return Number.isFinite(score) && score >= 90
 }
 
 // ==================== 私信模块 ====================
@@ -725,7 +1065,7 @@ const loadChatHistory = async () => {
   chatLoading.value = true
   try {
     const res = await axios.get(`/api/chat/history/${chatTargetId.value}`, {
-      headers: { Authorization: userStore.token }
+      headers: { Authorization: `Bearer ${userStore.token}` }
     })
     if (res.data.code === 200) {
       chatMessages.value = res.data.data
@@ -738,7 +1078,7 @@ const connectChatWs = () => {
   if (stompClient) return
   const token = localStorage.getItem('token')
   stompClient = new Client({
-    webSocketFactory: () => new SockJS('http://localhost:8080/ws'),
+    webSocketFactory: () => new SockJS(toSockJsUrl('/ws')),
     connectHeaders: { Authorization: `Bearer ${token}` },
     reconnectDelay: 5000,
     onConnect: () => {
@@ -825,6 +1165,16 @@ onUnmounted(() => { disconnectChatWs() })
 .asset-value.money { color: #ff6a00; }
 .asset-value.credit { color: #67c23a; }
 .edit-form { max-width: 600px; }
+.address-bind {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.address-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .avatar-upload-wrapper { display: flex; flex-direction: column; align-items: flex-start; }
 .avatar-preview { width: 80px; height: 80px; border-radius: 50%; border: 1px dashed #dcdfe6; cursor: pointer; display: flex; justify-content: center; align-items: center; overflow: hidden; background: #f8f9fa; transition: all 0.3s; }
 .avatar-preview:hover { border-color: #409EFF; }
@@ -836,6 +1186,151 @@ onUnmounted(() => { disconnectChatWs() })
 .follow-name { font-size: 16px; margin-bottom: 5px; display: block;}
 .follow-sig { color: #909399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
 :deep(.el-descriptions__title) { font-size: 18px; font-weight: 600; color: #303133; }
+
+.product-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 18px;
+}
+.product-card {
+  background: #fff;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #e6edf8;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: all 0.25s ease;
+  display: flex;
+  flex-direction: column;
+}
+.product-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 16px 30px rgba(37, 99, 235, 0.16);
+  border-color: #c7dafd;
+}
+.product-image-wrapper {
+  position: relative;
+  width: 100%;
+  padding-top: 100%;
+  background: linear-gradient(145deg, #f7faff, #eef4fc);
+}
+.product-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sold-stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  padding: 10px 22px;
+  border: 2px solid #d1d5db;
+  border-radius: 8px;
+  background: rgba(55, 55, 55, 0.88);
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  white-space: nowrap;
+  transform: translate(-50%, -50%) rotate(-12deg);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.22);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.product-info { padding: 12px 14px; display: flex; flex-direction: column; flex-grow: 1; }
+.product-title {
+  font-size: 15px;
+  color: #111827;
+  margin: 0 0 10px 0;
+  line-height: 1.45;
+  line-clamp: 2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 600;
+}
+.product-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.product-badges span {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.badge-credit {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+.badge-delivery {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+.badge-want {
+  background: #fff1f2;
+  color: #e11d48;
+  border: 1px solid #fecdd3;
+}
+.product-price-row {
+  color: #ef4444;
+  margin-top: auto;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.price-main {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.price-want {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  font-size: 11px;
+}
+.price-symbol { font-size: 14px; font-weight: 600; }
+.price-current { font-size: 23px; font-weight: 800; }
+.price-original {
+  font-size: 12px;
+  color: #94a3b8;
+  text-decoration: line-through;
+  margin-left: 8px;
+}
+.product-condition {
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+}
+.product-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #94a3b8;
+  border-top: 1px solid #edf2fa;
+  padding-top: 8px;
+}
+.product-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid #edf2fa;
+}
 
 .messages-section { height: calc(100vh - 260px); min-height: 500px; }
 .messages-header {

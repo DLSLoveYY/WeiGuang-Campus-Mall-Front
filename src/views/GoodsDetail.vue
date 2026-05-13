@@ -13,7 +13,12 @@
 
     <div class="product-summary">
       <div class="product-image-box">
-        <img :src="getFirstImage(goods) || '/default-placeholder.png'" alt="商品封面" class="main-image" />
+        <el-carousel v-if="imageList.length" height="360px" indicator-position="outside">
+          <el-carousel-item v-for="(img, idx) in imageList" :key="`goods-img-${idx}`">
+            <img :src="img" alt="商品图片" class="main-image" />
+          </el-carousel-item>
+        </el-carousel>
+        <img v-else :src="getFirstImage(goods) || '/uploads/default-placeholder.png'" alt="商品封面" class="main-image" />
       </div>
 
       <div class="product-info-box">
@@ -43,7 +48,10 @@
               <el-tag type="warning" size="small">{{ goods.conditionLevel || goods.condition_level || '成色未知' }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="交易方式">
-              <el-tag type="info" size="small">{{ goods.deliveryMethod || goods.delivery_method || '协商交易' }}</el-tag>
+              <el-tag type="info" size="small">{{ availableDeliveryMethods.join(' / ') || '校园面交' }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="goods.tradeAddress" label="交易地址">
+              {{ goods.tradeAddress }}
             </el-descriptions-item>
             <el-descriptions-item label="发布时间">
               {{ formatTime(goods.createTime || goods.create_time) }}
@@ -253,20 +261,38 @@
     </el-form-item>
     <el-form-item label="支付金额">
       <span style="color: #ff5000; font-size: 20px; font-weight: bold;">¥ {{ goods.price }}</span>
-      <span style="font-size: 12px; color: #999; margin-left: 10px;">(含担保服务费)</span>
+      <span style="font-size: 12px; color: #999; margin-left: 10px;">(实际应付以后端订单结算为准)</span>
     </el-form-item>
     <el-form-item label="交易方式">
       <el-radio-group v-model="orderForm.deliveryMethod">
-        <el-radio label="校园面交">校园面交</el-radio>
-        <el-radio label="自提">自提</el-radio>
-        <el-radio label="邮寄">邮寄</el-radio>
+        <el-radio v-for="method in availableDeliveryMethods" :key="method" :label="method">{{ method }}</el-radio>
       </el-radio-group>
     </el-form-item>
-    <el-form-item label="备注信息">
-      <el-input 
-        v-model="orderForm.deliveryAddress" 
-        type="textarea" 
-        placeholder="请输入您的联系电话、微信号或收货地址"
+    <el-form-item v-if="orderForm.deliveryMethod === '邮寄'" label="收货地址">
+      <div style="display:flex;gap:8px;width:100%;">
+        <el-select v-model="selectedAddressId" style="flex:1;" placeholder="请选择地址">
+          <el-option
+            v-for="addr in addressList"
+            :key="addr.id"
+            :label="formatAddress(addr)"
+            :value="addr.id"
+          />
+        </el-select>
+        <el-button @click="showQuickAddressDialog = true">现场填写</el-button>
+      </div>
+      <div style="margin-top:8px;color:#909399;font-size:12px;">可先选已保存地址，也可现场填写并保存到地址簿</div>
+    </el-form-item>
+    <el-form-item v-if="orderForm.deliveryMethod === '校园面交'" label="面交地址">
+      <el-input
+        v-model="orderForm.meetupAddress"
+        type="textarea"
+        placeholder="请输入详细面交地点"
+      />
+    </el-form-item>
+    <el-form-item v-if="orderForm.deliveryMethod === '校园面交'" label="确认手机">
+      <el-input
+        v-model="orderForm.meetupPhone"
+        placeholder="请输入11位手机号"
       />
     </el-form-item>
   </el-form>
@@ -275,6 +301,38 @@
     <el-button type="primary" :loading="submittingOrder" @click="handleCreateOrder">
       确认下单
     </el-button>
+  </template>
+</el-dialog>
+
+<el-dialog v-model="showQuickAddressDialog" title="现场填写收货地址" width="560px" append-to-body>
+  <el-form :model="quickAddressForm" :rules="quickAddressRules" ref="quickAddressFormRef" label-width="90px">
+    <el-form-item label="收件人" prop="receiverName">
+      <el-input v-model="quickAddressForm.receiverName" placeholder="请输入收件人" />
+    </el-form-item>
+    <el-form-item label="联系电话" prop="receiverPhone">
+      <el-input v-model="quickAddressForm.receiverPhone" placeholder="请输入手机号" />
+    </el-form-item>
+    <el-form-item label="省市区" prop="region">
+      <el-cascader
+        v-model="quickAddressForm.region"
+        :options="regionOptions"
+        :props="{ expandTrigger: 'hover', emitPath: true }"
+        filterable
+        clearable
+        style="width:100%;"
+        placeholder="请选择省/市/区"
+      />
+    </el-form-item>
+    <el-form-item label="详细地址" prop="detail">
+      <el-input v-model="quickAddressForm.detail" type="textarea" :rows="3" placeholder="请输入详细地址" />
+    </el-form-item>
+    <el-form-item label="默认地址">
+      <el-switch v-model="quickAddressForm.isDefault" />
+    </el-form-item>
+  </el-form>
+  <template #footer>
+    <el-button @click="showQuickAddressDialog = false">取消</el-button>
+    <el-button type="primary" :loading="quickAddressSaving" @click="saveQuickAddress">保存并使用</el-button>
   </template>
 </el-dialog>
   </div>
@@ -286,7 +344,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, computed, reactive, watchEffect } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, computed, reactive, watchEffect, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
@@ -294,6 +352,11 @@ import { useUserStore } from '@/store/user'
 import Editor from '@toast-ui/editor'
 import EmojiPicker from 'vue3-emoji-picker'
 import 'vue3-emoji-picker/css'
+import { createOrderApi, payOrderApi } from '@/api/order'
+import { addAddressApi, listAddressApi } from '@/api/address'
+import { toStaticUrl } from '@/utils/url'
+import { regionData } from 'element-china-area-data'
+import { formatAddressText, toAddressPayload } from '@/utils/address'
 
 const getStatusName = (val) => {
   const map = { 0: '审核中', 1: '在售中', 2: '已预订', 3: '已售出', 4: '违规下架' }
@@ -356,6 +419,7 @@ const userStore = useUserStore()
 const goods = ref(null)
 const seller = ref(null) // 🚀 新增：保存卖家的独立信息
 const htmlContent = ref('')
+const imageList = computed(() => getImageList(goods.value))
 
 const mode = route.query.from || ''
 const id = route.params.id
@@ -369,24 +433,104 @@ const currentPage = ref(1)
 const pageSize = 10
 
 // --- 购买流程相关变量 ---
-const showOrderDialog = ref(false) // 控制弹窗显示
-const submittingOrder = ref(false) // 防止重复提交
+const showOrderDialog = ref(false)
+const submittingOrder = ref(false)
+const addressList = ref([])
+const selectedAddressId = ref(null)
+const showQuickAddressDialog = ref(false)
+const quickAddressSaving = ref(false)
+const quickAddressFormRef = ref(null)
+const regionOptions = regionData
+const quickAddressForm = reactive({
+  receiverName: '',
+  receiverPhone: '',
+  region: [],
+  detail: '',
+  isDefault: false
+})
+const quickAddressRules = {
+  receiverName: [{ required: true, message: '请输入收件人', trigger: 'blur' }],
+  receiverPhone: [{ required: true, message: '请输入联系电话', trigger: 'blur' }],
+  region: [{ required: true, message: '请选择省市区', trigger: 'change' }],
+  detail: [{ required: true, message: '请输入详细地址', trigger: 'blur' }]
+}
 const orderForm = reactive({
-  deliveryMethod: '校园面交', // 默认选中面交
-  deliveryAddress: ''       // 联系方式或地址
+  deliveryMethod: '校园面交',
+  meetupAddress: '',
+  meetupPhone: ''
 })
 
+const availableDeliveryMethods = computed(() => {
+  const raw = goods.value?.deliveryMethods || goods.value?.delivery_methods
+  const list = raw
+    ? String(raw).split(',').map(i => i.trim()).filter(Boolean)
+    : [goods.value?.deliveryMethod || goods.value?.delivery_method || '校园面交']
+  const normalized = list.map(item => (item === '自提' || item === '买家自提') ? '校园面交' : item)
+  return [...new Set(normalized)].filter(item => item === '校园面交' || item === '邮寄')
+})
+
+
+const formatAddress = (addr) => {
+  return formatAddressText(addr)
+}
+
+const loadAddressList = async () => {
+  try {
+    const res = await listAddressApi()
+    if (res.code === 200) {
+      addressList.value = res.data || []
+      const defaultAddr = addressList.value.find(item => item.isDefault === 1 || item.isDefault === true)
+      selectedAddressId.value = defaultAddr?.id || addressList.value[0]?.id || null
+    }
+  } catch (e) {
+    addressList.value = []
+  }
+}
+
+const saveQuickAddress = async () => {
+  if (!quickAddressFormRef.value) return
+  await quickAddressFormRef.value.validate(async (valid) => {
+    if (!valid) return
+    const [province, city, district] = quickAddressForm.region
+    const payload = toAddressPayload({
+      ...quickAddressForm,
+      province,
+      city,
+      district
+    })
+    quickAddressSaving.value = true
+    try {
+      const res = await addAddressApi(payload)
+      if (res.code === 200) {
+        ElMessage.success('地址已保存')
+        showQuickAddressDialog.value = false
+        await loadAddressList()
+        selectedAddressId.value = res.data || selectedAddressId.value
+      } else {
+        ElMessage.error(res.message || '保存地址失败')
+      }
+    } catch (e) {
+      ElMessage.error('保存地址失败')
+    } finally {
+      quickAddressSaving.value = false
+    }
+  })
+}
+
+
 // 打开购买弹窗
-const openOrderDialog = () => {
+const openOrderDialog = async () => {
   if (!userStore.token) {
     ElMessage.warning('请先登录后再购买')
     router.push('/login')
     return
   }
-  // 不能买自己的东西
   if (Number(userStore.userId) === Number(goods.value.sellerId || goods.value.seller_id)) {
     ElMessage.warning('这是你自己发布的商品哦')
     return
+  }
+  if (orderForm.deliveryMethod === '邮寄') {
+    await loadAddressList()
   }
   showOrderDialog.value = true
 }
@@ -457,7 +601,7 @@ const toggleReply = async (id) => {
           formData.append('file', blob)
           const res = await fetch('/api/upload', { method: 'POST', body: formData })
           const json = await res.json()
-          if (json.url) { callback(`http://localhost:8080${json.url}`, blob.name) } 
+          if (json.url) { callback(json.url, blob.name) } 
           else { ElMessage.error(json.error || '上传失败') }
         }
       }
@@ -538,7 +682,7 @@ const loadGoods = async () => {
       seller.value = data.seller 
       
       // 3. 详情文本也要从 data.goods 里面取
-      htmlContent.value = marked.parse(data.goods?.description || data.goods?.content || '')
+      htmlContent.value = data.goods?.description || data.goods?.content || ''
       
       // 4. 获取收藏状态
       isFavorited.value = !!data.isFavorited
@@ -553,16 +697,26 @@ const loadGoods = async () => {
 
 
 const loadNestedComments = async () => {
-  if (mode === 'check') return 
-  const res = await fetch(`/api/comment/flat?goodsId=${id}`)
-  const json = await res.json()
-  const flatList = json.data || json || []
-  nestedComments.value = buildDisplayComments(flatList)
+  if (mode === 'check') return
+  try {
+    const res = await fetch(`/api/comment/flat?goodsId=${id}`)
+    if (!res.ok) {
+      nestedComments.value = []
+      return
+    }
+    const json = await res.json()
+    const maybeList = json?.data ?? json?.comments ?? json
+    const flatList = Array.isArray(maybeList) ? maybeList : []
+    nestedComments.value = buildDisplayComments(flatList)
+  } catch (e) {
+    nestedComments.value = []
+  }
 }
 
 const buildDisplayComments = (comments) => {
+  const source = Array.isArray(comments) ? comments : []
   const commentMap = new Map()
-  comments.forEach(c => commentMap.set(c.id, { ...c, replies: [] }))
+  source.forEach(c => commentMap.set(c.id, { ...c, replies: [] }))
   for (const comment of commentMap.values()) {
     if (comment.parentId && comment.parentId !== 0) {
       const parent = commentMap.get(comment.parentId)
@@ -597,45 +751,42 @@ const formatTime = (timeStr) => timeStr ? timeStr.replace('T', ' ').slice(0, 19)
 // 🚀 核心修复：完善获取头像的逻辑
 const getAvatarUrl = (path) => {
   if (!path) return 'https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png' // 默认头像
-  if (path.startsWith('http')) return path
-  return `http://localhost:8080${path.startsWith('/') ? path : '/' + path}`
+  return toStaticUrl(path)
 }
 
-// 🚀 核心修复：更健壮的封面图获取，强制加上 localhost:8080
-const getFirstImage = (item) => {
-  if (!item) return null;
-  const imgs = item.images || item.coverImg || item.cover_img;
-  
-  let resultImg = null;
+const getImageList = (item) => {
+  if (!item) return []
+  const imgs = item.images || item.coverImg || item.cover_img
+  let list = []
 
   if (imgs) {
-    if (typeof imgs === 'string' && imgs.includes('http')) {
-      resultImg = imgs.split(',')[0];
+    if (Array.isArray(imgs)) {
+      list = imgs
     } else {
       try {
-        const imgArray = JSON.parse(imgs);
-        if (Array.isArray(imgArray) && imgArray.length > 0) resultImg = imgArray[0];
+        const imgArray = JSON.parse(imgs)
+        if (Array.isArray(imgArray)) list = imgArray
       } catch (e) {
-        resultImg = imgs.split(',')[0]; // 如果不是 JSON 直接按逗号截取
+        list = String(imgs).split(',')
       }
-    }
-  } else {
-    // 从 description 中提取 markdown 图片
-    const desc = item.description || item.content;
-    if (desc) {
-      const regex = /!\[.*?\]\((.*?)\)/;
-      const match = desc.match(regex);
-      if (match) resultImg = match[1];
     }
   }
 
-  if (!resultImg) return null;
-  // 如果是相对路径，给它强行加上后端端口
-  if (!resultImg.startsWith('http')) {
-    resultImg = `http://localhost:8080${resultImg.startsWith('/') ? resultImg : '/' + resultImg}`;
+  if (!list.length) {
+    const desc = item.description || item.content
+    if (desc) {
+      const regex = /!\[.*?\]\((.*?)\)/g
+      const matches = [...desc.matchAll(regex)].map(match => match[1]).filter(Boolean)
+      list = matches
+    }
   }
-  
-  return resultImg;
+
+  return list.map(url => toStaticUrl(url)).filter(Boolean)
+}
+
+const getFirstImage = (item) => {
+  const list = getImageList(item)
+  return list.length ? list[0] : null
 }
 
 const extractPlainText = (markdown) => {
@@ -758,12 +909,16 @@ onMounted(async () => {
           formData.append('file', blob)
           const res = await fetch('/api/upload', { method: 'POST', body: formData })
           const json = await res.json()
-          if (json.url) { callback(`http://localhost:8080${json.url}`, blob.name) } 
+          if (json.url) { callback(json.url, blob.name) }
           else { ElMessage.error(json.error || '上传失败') }
         }
       }
     })
   }
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleClickOutside)
 })
 
 watchEffect(() => {
@@ -774,65 +929,85 @@ watchEffect(() => {
     fetchFollowStatusForComments()
   }
 })
+
+watch(() => orderForm.deliveryMethod, async (method) => {
+  if (method === '邮寄' && userStore.token) {
+    await loadAddressList()
+  }
+}, { immediate: true })
+
+watch(availableDeliveryMethods, (methods) => {
+  if (!Array.isArray(methods) || !methods.length) {
+    orderForm.deliveryMethod = '校园面交'
+    return
+  }
+  if (!methods.includes(orderForm.deliveryMethod)) {
+    orderForm.deliveryMethod = methods[0]
+  }
+}, { immediate: true })
 // 提交订单到后端并触发支付流程
 const handleCreateOrder = async () => {
-  if (!orderForm.deliveryAddress.trim()) {
-    ElMessage.warning('请填写备注信息（联系方式或地址）')
+  if (!availableDeliveryMethods.value.includes(orderForm.deliveryMethod)) {
+    ElMessage.warning('当前商品不支持该交易方式')
+    return
+  }
+  if (orderForm.deliveryMethod === '校园面交') {
+    if (!orderForm.meetupAddress.trim()) {
+      ElMessage.warning('请填写详细面交地址')
+      return
+    }
+    if (!/^1\d{10}$/.test(orderForm.meetupPhone.trim())) {
+      ElMessage.warning('请输入正确的11位手机号')
+      return
+    }
+  }
+  if (orderForm.deliveryMethod === '邮寄' && !selectedAddressId.value) {
+    ElMessage.warning('请选择收货地址')
     return
   }
 
   submittingOrder.value = true
   try {
-    const res = await fetch('/api/order/create', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${userStore.token}`
-      },
-      body: JSON.stringify({
-        goodsId: id,
-        deliveryMethod: orderForm.deliveryMethod,
-        deliveryAddress: orderForm.deliveryAddress
-      })
+    const json = await createOrderApi({
+      goodsId: Number(id),
+      deliveryMethod: orderForm.deliveryMethod,
+      meetupAddress: orderForm.deliveryMethod === '校园面交' ? orderForm.meetupAddress : null,
+      meetupPhone: orderForm.deliveryMethod === '校园面交' ? orderForm.meetupPhone : null,
+      deliveryAddress: orderForm.deliveryMethod === '校园面交' ? orderForm.meetupAddress : null,
+      addressId: orderForm.deliveryMethod === '邮寄' ? selectedAddressId.value : null
     })
 
-    const json = await res.json()
     if (json.code === 200) {
-      showOrderDialog.value = false 
-      const orderId = json.data     
-      
-      // 🚀 核心优化：高仿收银台，支持双渠道支付
+      showOrderDialog.value = false
+      const orderId = json.data
+
       ElMessageBox.confirm(
-        `订单创建成功！<br/>需支付金额：<span style="color:#ff5000;font-size:24px;font-weight:bold;">¥${goods.value.price}</span>`,
+        `订单创建成功！<br/>请按实际订单金额完成支付`,
         '模拟支付收银台',
-        { 
+        {
           dangerouslyUseHTMLString: true,
-          distinguishCancelAndClose: true, // 区分点击取消和点击右上角关闭
-          confirmButtonText: '微信/支付宝', 
-          cancelButtonText: '平台余额支付', 
+          distinguishCancelAndClose: true,
+          confirmButtonText: '微信/支付宝',
+          cancelButtonText: '平台余额支付',
           type: 'success',
           center: true,
-          closeOnClickModal: false 
+          closeOnClickModal: false
         }
       ).then(async () => {
-        // 用户点击了【微信/支付宝】
         await executeImmediatePay(orderId, 'WECHAT')
       }).catch(async (action) => {
-        // 用户点击了【余额支付】
         if (action === 'cancel') {
           await executeImmediatePay(orderId, 'BALANCE')
         } else {
-          // 点击了右上角 X 或按了 ESC (稍后支付)
           ElMessage.info('订单已保存，请尽快前往订单中心完成支付')
           router.push('/order')
         }
       })
-      
     } else {
       ElMessage.error(json.message || '下单失败')
     }
   } catch (err) {
-    ElMessage.error('网络错误，请稍后再试')
+    ElMessage.error(err?.response?.data?.message || '网络错误，请稍后再试')
   } finally {
     submittingOrder.value = false
   }
@@ -841,21 +1016,16 @@ const handleCreateOrder = async () => {
 // 封装立即支付的网络请求
 const executeImmediatePay = async (orderId, method) => {
   try {
-    const payRes = await fetch(`/api/order/pay/${orderId}?method=${method}`, {
-      method: 'PUT',
-      headers: { 'Authorization': `Bearer ${userStore.token}` }
-    })
-    const payJson = await payRes.json()
-    
+    const payJson = await payOrderApi(orderId, method)
+
     if (payJson.code === 200) {
-       ElMessage.success(method === 'BALANCE' ? '余额支付成功！' : '微信/支付宝支付成功！')
+      ElMessage.success(method === 'BALANCE' ? '余额支付成功！' : '微信/支付宝支付成功！')
     } else {
-       ElMessage.error(payJson.message || '支付失败')
+      ElMessage.error(payJson.message || '支付失败')
     }
   } catch (e) {
     ElMessage.error('支付请求异常')
   } finally {
-    // 无论支付成功与否，都跳到订单列表让用户查看状态
     router.push('/order')
   }
 }
@@ -897,9 +1067,21 @@ const executeImmediatePay = async (orderId, method) => {
   justify-content: center;
 }
 
+.product-image-box :deep(.el-carousel),
+.product-image-box :deep(.el-carousel__container) {
+  width: 100%;
+  height: 100%;
+}
+
+.product-image-box :deep(.el-carousel__item) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .product-image-box .main-image {
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 

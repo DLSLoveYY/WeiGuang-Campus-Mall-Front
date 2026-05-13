@@ -43,6 +43,11 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/support',
+    name: 'CustomerSupport',
+    component: () => import('@/views/CustomerSupport.vue')
+  },
+  {
     path: '/admin/customer-service',
     name: 'AdminCustomerService',
     component: () => import('@/views/AdminCustomerService.vue'),

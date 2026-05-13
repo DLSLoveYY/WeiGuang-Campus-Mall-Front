@@ -11,3 +11,7 @@ export const loginApi = (data) => {
 export const registerApi = (data) => {
   return request.post('/api/user/register', data).then(res => res.data)
 }
+
+export const getUserInfoApi = () => {
+  return request.get('/api/user/info').then(res => res.data)
+}

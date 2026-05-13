@@ -1,7 +1,8 @@
 // src/utils/request.js
 import axios from 'axios'
+import { toApiUrl } from '@/utils/url'
 
-const BASE_URL = 'http://localhost:8080'
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim()
 
 const request = axios.create({
   baseURL: BASE_URL,
@@ -57,7 +58,7 @@ request.interceptors.response.use(
       isRefreshing = true
 
       try {
-        const res = await axios.post(`${BASE_URL}/api/auth/refresh`, { refreshToken })
+        const res = await axios.post(toApiUrl('/api/auth/refresh'), { refreshToken })
 
         if (res.data.code === 200) {
           const newToken = res.data.accessToken || res.data.token

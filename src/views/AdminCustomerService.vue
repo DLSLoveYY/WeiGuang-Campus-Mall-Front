@@ -3,7 +3,13 @@
     <el-card>
       <template #header>
         <div class="header-row">
-          <span>客服工单管理台</span>
+          <div class="header-left">
+            <span>客服工单管理台</span>
+            <el-radio-group v-model="activeTab" size="small">
+              <el-radio-button label="dispute">争议工单</el-radio-button>
+              <el-radio-button label="request">用户请求</el-radio-button>
+            </el-radio-group>
+          </div>
           <div class="actions">
             <el-select v-model="statusFilter" placeholder="状态筛选" clearable style="width: 180px" @change="fetchCases">
               <el-option label="待分配" :value="0" />
@@ -17,9 +23,11 @@
         </div>
       </template>
 
-      <el-table :data="cases" v-loading="loading" stripe>
+      <el-table v-if="activeTab === 'dispute'" :data="disputeCases" v-loading="loading" stripe>
         <el-table-column prop="caseNo" label="工单号" min-width="170" />
-        <el-table-column prop="orderId" label="订单ID" width="100" />
+        <el-table-column label="订单ID" width="100">
+          <template #default="{ row }">{{ Number(row.orderId || 0) > 0 ? row.orderId : '-' }}</template>
+        </el-table-column>
         <el-table-column prop="disputeId" label="争议ID" width="100" />
         <el-table-column prop="buyerId" label="买家" width="90" />
         <el-table-column prop="sellerId" label="卖家" width="90" />
@@ -35,6 +43,28 @@
             <el-button size="small" type="primary" plain @click="assignToMe(row.id)">接单</el-button>
             <el-button size="small" type="warning" plain @click="requestEvidence(row.id)">催补证</el-button>
             <el-button size="small" type="success" @click="openResolve(row.id)">裁决</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-table v-else :data="requestCases" v-loading="loading" stripe>
+        <el-table-column prop="caseNo" label="工单号" min-width="170" />
+        <el-table-column prop="requestTitle" label="问题标题" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="source" label="分类" width="120" />
+        <el-table-column prop="orderId" label="订单ID" width="100" />
+        <el-table-column prop="buyerId" label="用户" width="90" />
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">
+            <el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="priority" label="优先级" width="90" />
+        <el-table-column prop="latestAction" label="最新进展" min-width="180" />
+        <el-table-column label="操作" width="300">
+          <template #default="{ row }">
+            <el-button size="small" @click="viewActions(row.id)">时间线</el-button>
+            <el-button size="small" type="primary" plain @click="assignToMe(row.id)">接单</el-button>
+            <el-button size="small" type="success" @click="openClose(row.id)">关闭</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -66,25 +96,45 @@
         <el-button type="primary" :loading="resolveLoading" @click="submitResolve">提交裁决</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="closeDialog" title="关闭用户请求" width="520px">
+      <el-form label-width="90px">
+        <el-form-item label="处理说明">
+          <el-input v-model="closeForm.resolution" type="textarea" :rows="4" placeholder="请输入关闭说明" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="closeDialog = false">取消</el-button>
+        <el-button type="primary" :loading="closeLoading" @click="submitClose">确认关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
-import { listAdminCasesApi, assignCaseApi, resolveCaseApi, listCaseActionsApi, appendCaseActionApi } from '@/api/customerService'
+import { listAdminCasesApi, assignCaseApi, resolveCaseApi, listCaseActionsApi, appendCaseActionApi, closeCaseApi } from '@/api/customerService'
 
 const userStore = useUserStore()
 const loading = ref(false)
 const resolveLoading = ref(false)
 const statusFilter = ref(null)
 const cases = ref([])
+const activeTab = ref('dispute')
 const actions = ref([])
 const actionDialog = ref(false)
 const resolveDialog = ref(false)
+const closeDialog = ref(false)
 const currentCaseId = ref(null)
 const resolveForm = reactive({ decision: 2, resolution: '' })
+const closeForm = reactive({ resolution: '' })
+const closeLoading = ref(false)
+
+const isRequestCase = (row) => Number(row?.disputeId || 0) === 0
+const disputeCases = computed(() => cases.value.filter(row => !isRequestCase(row)))
+const requestCases = computed(() => cases.value.filter(row => isRequestCase(row)))
 
 const statusText = (status) => ({ 0: '待分配', 1: '处理中', 2: '待补证', 3: '已解决', 4: '已关闭' }[status] || '未知')
 const statusType = (status) => ({ 0: 'warning', 1: 'primary', 2: 'danger', 3: 'success', 4: 'info' }[status] || 'info')
@@ -138,6 +188,12 @@ const openResolve = (id) => {
   resolveDialog.value = true
 }
 
+const openClose = (id) => {
+  currentCaseId.value = id
+  closeForm.resolution = ''
+  closeDialog.value = true
+}
+
 const submitResolve = async () => {
   if (!resolveForm.resolution.trim()) return ElMessage.warning('请填写处理说明')
   resolveLoading.value = true
@@ -158,11 +214,29 @@ const submitResolve = async () => {
   }
 }
 
+const submitClose = async () => {
+  if (!closeForm.resolution.trim()) return ElMessage.warning('请填写处理说明')
+  closeLoading.value = true
+  try {
+    const res = await closeCaseApi(currentCaseId.value, { resolution: closeForm.resolution })
+    if (res.code === 200) {
+      ElMessage.success('工单已关闭')
+      closeDialog.value = false
+      fetchCases()
+    } else {
+      ElMessage.error(res.message || '关闭失败')
+    }
+  } finally {
+    closeLoading.value = false
+  }
+}
+
 onMounted(fetchCases)
 </script>
 
 <style scoped>
 .admin-case-page { max-width: 1320px; margin: 20px auto; padding: 0 12px; }
-.header-row { display: flex; justify-content: space-between; align-items: center; }
+.header-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.header-left { display: flex; align-items: center; gap: 12px; }
 .actions { display: flex; gap: 10px; align-items: center; }
 </style>

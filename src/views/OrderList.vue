@@ -15,8 +15,16 @@
           </div>
 
           <el-radio-group v-model="activeTab" size="large" @change="handleTabChange">
-            <el-radio-button label="purchases">我买到的</el-radio-button>
-            <el-radio-button label="sales">我卖出的</el-radio-button>
+            <el-radio-button label="purchases">
+              <el-badge :value="purchaseTabCount" :max="99" :hidden="purchaseTabCount === 0" class="tab-badge">
+                我买到的
+              </el-badge>
+            </el-radio-button>
+            <el-radio-button label="sales">
+              <el-badge :value="salesTabCount" :max="99" :hidden="salesTabCount === 0" class="tab-badge">
+                我卖出的
+              </el-badge>
+            </el-radio-button>
           </el-radio-group>
         </div>
       </template>
@@ -44,6 +52,11 @@
                   交易方式：<el-tag size="small" type="info" effect="plain">{{ order.deliveryMethod }}</el-tag>
                 </div>
                 <div class="order-time">下单时间：{{ formatTime(order.createTime) }}</div>
+                <div v-if="order.cancelReasonDesc" class="order-time">关闭原因：{{ order.cancelReasonDesc }}</div>
+                <div v-if="order.refundStage > 0" class="order-time">退款阶段：{{ getRefundStageName(order.refundStage) }}</div>
+                <div v-if="order.deliveryMethod === '校园面交' && order.meetupAddress" class="order-time">面交地址：{{ order.meetupAddress }}</div>
+                <div v-if="order.deliveryMethod === '校园面交' && order.meetupPhone" class="order-time">确认手机：{{ order.meetupPhone }}</div>
+                <div v-if="order.deliveryMethod === '邮寄' && order.trackingNo" class="order-time">物流单号：{{ order.trackingNo }}</div>
               </div>
 
               <div class="order-price">
@@ -53,43 +66,82 @@
 
               <div class="order-ops">
                 <template v-if="activeTab === 'purchases'">
-                  <el-button v-if="order.status === 0" type="primary" @click="handlePay(order)">去支付</el-button>
-                  <el-button v-if="order.status === 2" type="success" @click="handleConfirm(order.id)">确认收货</el-button>
+                  <el-button v-if="order.status === 0" type="primary" size="small" class="order-action-btn" @click="handlePay(order)">去支付</el-button>
+                  <el-button v-if="order.status === 0" type="info" size="small" plain class="order-action-btn" @click="handleCancel(order)">取消订单</el-button>
+                  <el-button v-if="order.status === 2" type="success" size="small" class="order-action-btn" @click="handleConfirm(order.id)">确认收货</el-button>
 
                   <el-button
                     v-if="order.status === 1 || order.status === 2"
                     type="danger"
+                    size="small"
                     plain
+                    class="order-action-btn"
                     @click="handleApplyRefund(order)"
                   >
                     申请退款
                   </el-button>
-                  <el-button v-if="order.status === 6" type="info" disabled>退款处理中...</el-button>
+                  <el-button v-if="order.status === 6" type="info" size="small" disabled class="order-action-btn">退款处理中...</el-button>
+                  <el-button
+                    v-if="order.refundStage === 3"
+                    type="warning"
+                    size="small"
+                    plain
+                    class="order-action-btn"
+                    @click="handleSubmitReturnTracking(order)"
+                  >提交回寄单号</el-button>
                   <el-button
                     v-if="order.status === 2"
                     type="warning"
+                    size="small"
                     plain
+                    class="order-action-btn"
                     @click="handleEscalateAfterReject(order)"
                   >申请客服介入</el-button>
                   <el-button
                     v-if="order.status === 3"
                     type="warning"
+                    size="small"
                     plain
+                    class="order-action-btn"
                     :disabled="reviewedOrders.has(order.id)"
                     @click="openReviewDialog(order.id)"
                   >{{ reviewedOrders.has(order.id) ? '已评价' : '去评价' }}</el-button>
+                  <el-button
+                    v-if="order.deliveryMethod === '邮寄' && order.trackingNo"
+                    type="primary"
+                    size="small"
+                    plain
+                    class="order-action-btn"
+                    @click="handleViewLogistics(order)"
+                  >查看物流</el-button>
                 </template>
 
                 <template v-else>
-                  <el-button v-if="order.status === 1" type="warning" @click="handleShip(order.id)">确认发货</el-button>
-                  
+                  <el-button v-if="order.status === 1" type="warning" size="small" class="order-action-btn" @click="handleShip(order)">确认发货</el-button>
+
                   <template v-if="order.status === 6">
-                    <el-button type="success" @click="handleApproveRefund(order.id)">同意退款</el-button>
-                    <el-button type="danger" @click="handleRejectRefund(order.id)">拒绝退款</el-button>
+                    <el-button type="success" size="small" class="order-action-btn" @click="handleApproveRefund(order)">同意退款</el-button>
+                    <el-button type="danger" size="small" class="order-action-btn" @click="handleRejectRefund(order.id)">拒绝退款</el-button>
+                    <el-button
+                      v-if="order.refundStage === 4"
+                      type="primary"
+                      size="small"
+                      plain
+                      class="order-action-btn"
+                      @click="handleConfirmReturn(order)"
+                    >确认收货并退款</el-button>
                   </template>
+                  <el-button
+                    v-if="order.deliveryMethod === '邮寄' && order.trackingNo"
+                    type="primary"
+                    size="small"
+                    plain
+                    class="order-action-btn"
+                    @click="handleViewLogistics(order)"
+                  >查看物流</el-button>
                 </template>
                 
-                <el-button size="default" plain @click="goToDetail(order.goodsId)">商品详情</el-button>
+                <el-button size="small" plain class="order-action-btn" @click="goToDetail(order.goodsId)">商品详情</el-button>
               </div>
             </div>
           </div>
@@ -97,6 +149,93 @@
         <el-empty v-else :description="activeTab === 'purchases' ? '还没有买过东西哦' : '还没有卖出过宝贝哦'" />
       </div>
     </el-card>
+
+    <el-dialog v-model="shipDialog.visible" title="确认发货" width="520px">
+      <el-form :model="shipDialog.form" label-width="92px">
+        <el-form-item label="快递公司">
+          <el-select v-model="shipDialog.form.carrierCode" placeholder="请选择快递公司" style="width:100%;">
+            <el-option v-for="item in carrierOptions" :key="item.code" :label="`${item.name} (${item.code})`" :value="item.code" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="物流单号">
+          <el-input v-model="shipDialog.form.trackingNo" maxlength="64" placeholder="请输入物流单号" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="shipDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="shipDialog.submitting" @click="submitMailShipment">确认发货</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 物流轨迹弹窗 -->
+    <el-dialog v-model="logisticsDialog.visible" title="物流轨迹" width="520px">
+      <div v-if="logisticsDialog.loading" style="padding: 20px 0; text-align: center;">加载中...</div>
+      <el-timeline v-else>
+        <el-timeline-item
+          v-for="(trace, idx) in logisticsDialog.traces"
+          :key="idx"
+          :timestamp="formatTime(trace.traceTime || trace.createTime)"
+          placement="top"
+        >
+          {{ trace.traceStatus }}
+        </el-timeline-item>
+      </el-timeline>
+      <el-empty v-if="!logisticsDialog.loading && logisticsDialog.traces.length === 0" description="暂无物流轨迹" />
+    </el-dialog>
+
+    <el-dialog v-model="refundDialog.visible" title="申请退款" width="560px">
+      <el-form :model="refundDialog.form" :rules="refundRules" ref="refundFormRef" label-width="96px">
+        <el-form-item label="退款类型" prop="refundType">
+          <el-radio-group v-model="refundDialog.form.refundType">
+            <el-radio :value="1">仅退款</el-radio>
+            <el-radio :value="2" :disabled="refundDialog.currentOrder?.status === 1 || refundDialog.currentOrder?.deliveryMethod === '校园面交'">退货退款</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="退款金额" prop="amountMode">
+          <el-radio-group v-model="refundDialog.form.amountMode">
+            <el-radio value="full">全额退款</el-radio>
+            <el-radio value="partial">部分退款</el-radio>
+          </el-radio-group>
+          <el-input-number
+            v-if="refundDialog.form.amountMode === 'partial'"
+            v-model="refundDialog.form.partialAmount"
+            :min="0.01"
+            :max="Number(refundDialog.currentOrder?.orderPrice || 0)"
+            :precision="2"
+            style="margin-top:10px;width:100%;"
+          />
+        </el-form-item>
+        <el-form-item label="退款原因" prop="reasonCode">
+          <el-select v-model="refundDialog.form.reasonCode" placeholder="请选择退款原因" style="width:100%;">
+            <el-option v-for="option in refundReasonOptions" :key="option.value" :label="option.label" :value="option.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="详细说明" prop="reasonDetail">
+          <el-input
+            v-model="refundDialog.form.reasonDetail"
+            type="textarea"
+            :rows="4"
+            maxlength="300"
+            show-word-limit
+            placeholder="请描述退款诉求与问题详情，平台将据此审核"
+          />
+        </el-form-item>
+        <el-form-item label="补充凭证">
+          <el-input
+            v-model="refundDialog.form.buyerEvidence"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            show-word-limit
+            placeholder="可填写图片链接、聊天记录摘要、物流描述等（选填）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="refundDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="refundDialog.submitting" @click="submitRefundApply">提交申请</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 评价弹窗 -->
     <el-dialog v-model="reviewDialog.visible" title="交易评价" width="450px">
@@ -126,6 +265,20 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import request from '@/utils/request'
+import { toStaticUrl } from '@/utils/url'
+import {
+  payOrderApi,
+  shipOrderApi,
+  receiveOrderApi,
+  applyRefundApi,
+  approveRefundApi,
+  rejectRefundApi,
+  submitReturnTrackingApi,
+  confirmReturnApi,
+  cancelOrderApi,
+  getOrderLogisticsApi,
+  getCarrierDictApi
+} from '@/api/order'
 import { escalateAfterRejectApi } from '@/api/dispute'
 
 const router = useRouter()
@@ -134,6 +287,8 @@ const userStore = useUserStore()
 const activeTab = ref('purchases')
 const loading = ref(false)
 const orderList = ref([])
+const purchaseTabCount = ref(0)
+const salesTabCount = ref(0)
 
 // 已评价的订单 ID 集合（防止重复评价）
 const reviewedOrders = ref(new Set())
@@ -147,6 +302,51 @@ const reviewDialog = reactive({
   submitting: false
 })
 
+const refundFormRef = ref(null)
+const refundReasonOptions = [
+  { label: '商品与描述不符', value: 'NOT_AS_DESCRIBED' },
+  { label: '商品存在质量问题', value: 'QUALITY_ISSUE' },
+  { label: '卖家超时未发货', value: 'SELLER_LATE_SHIP' },
+  { label: '物流异常/丢件', value: 'LOGISTICS_EXCEPTION' },
+  { label: '不想要了', value: 'NO_LONGER_NEEDED' },
+  { label: '其他', value: 'OTHER' }
+]
+const refundDialog = reactive({
+  visible: false,
+  submitting: false,
+  currentOrder: null,
+  form: {
+    refundType: 1,
+    amountMode: 'full',
+    partialAmount: null,
+    reasonCode: '',
+    reasonDetail: '',
+    buyerEvidence: ''
+  }
+})
+const refundRules = {
+  refundType: [{ required: true, message: '请选择退款类型', trigger: 'change' }],
+  amountMode: [{ required: true, message: '请选择退款金额方式', trigger: 'change' }],
+  reasonCode: [{ required: true, message: '请选择退款原因', trigger: 'change' }],
+  reasonDetail: [{ required: true, message: '请填写详细说明', trigger: 'blur' }]
+}
+
+const carrierOptions = ref([])
+const shipDialog = reactive({
+  visible: false,
+  submitting: false,
+  orderId: null,
+  form: {
+    carrierCode: '',
+    trackingNo: ''
+  }
+})
+const logisticsDialog = reactive({
+  visible: false,
+  loading: false,
+  traces: []
+})
+
 // 状态名称映射 (新增退款状态)
 const getStatusName = (status) => {
   const map = { 0: '待支付', 1: '待发货', 2: '待收货', 3: '交易成功', 4: '已取消', 5: '已退款', 6: '退款申请中' }
@@ -157,6 +357,27 @@ const getStatusName = (status) => {
 const getStatusType = (status) => {
   const map = { 0: 'warning', 1: 'primary', 2: 'success', 3: 'info', 4: 'info', 5: 'info', 6: 'danger' }
   return map[status] || 'info'
+}
+
+const getRefundStageName = (stage) => {
+  const map = {
+    0: '无退款',
+    1: '买家申请中',
+    2: '卖家处理中',
+    3: '待买家回寄',
+    4: '待卖家确认收货',
+    5: '客服/平台处理中',
+    6: '退款完成',
+    7: '退款被拒绝'
+  }
+  return map[stage] || '未知阶段'
+}
+
+const getPendingOrderCount = (orders, tab) => {
+  const urgentStatuses = tab === 'purchases' ? [0, 2, 6] : [1, 6]
+  return Array.isArray(orders)
+    ? orders.filter(order => urgentStatuses.includes(order.status)).length
+    : 0
 }
 
 // 返回主页
@@ -188,6 +409,7 @@ const fetchOrders = async () => {
         return aUrgent - bUrgent
       })
       orderList.value = sorted
+      await fetchTabCounts()
       // 买家视角：检查 status=3 的订单是否已评价
       if (activeTab.value === 'purchases') {
         const completedIds = json.data.filter(o => o.status === 3).map(o => o.id)
@@ -200,6 +422,22 @@ const fetchOrders = async () => {
     ElMessage.error('获取订单失败')
   } finally {
     loading.value = false
+  }
+}
+
+const fetchTabCounts = async () => {
+  try {
+    const [purchasesRes, salesRes] = await Promise.all([
+      request.get('/api/order/my/purchases'),
+      request.get('/api/order/my/sales')
+    ])
+    const purchasesJson = purchasesRes.data
+    const salesJson = salesRes.data
+    purchaseTabCount.value = purchasesJson.code === 200 ? getPendingOrderCount(purchasesJson.data, 'purchases') : 0
+    salesTabCount.value = salesJson.code === 200 ? getPendingOrderCount(salesJson.data, 'sales') : 0
+  } catch (e) {
+    purchaseTabCount.value = 0
+    salesTabCount.value = 0
   }
 }
 
@@ -220,13 +458,19 @@ const checkReviewedBatch = async (orderIds) => {
 
 const handleTabChange = () => fetchOrders()
 
-const getCover = (imgs) => {
-  if (!imgs) return '/default-placeholder.png'
-  let url = imgs.split(',')[0]
-  if (!url.startsWith('http')) {
-    url = `http://localhost:8080${url.startsWith('/') ? url : '/' + url}`
+const loadCarrierOptions = async () => {
+  try {
+    const res = await getCarrierDictApi()
+    carrierOptions.value = res.code === 200 && Array.isArray(res.data) ? res.data : []
+  } catch (e) {
+    carrierOptions.value = []
   }
-  return url
+}
+
+
+const getCover = (imgs) => {
+  if (!imgs) return '/uploads/default-placeholder.png'
+  return toStaticUrl(imgs.split(',')[0])
 }
 
 const formatTime = (time) => time ? time.replace('T', ' ').slice(0, 16) : ''
@@ -235,21 +479,6 @@ const goToDetail = (id) => router.push(`/goods/${id}`)
 // ==================== 核心操作逻辑 ====================
 
 // 通用的状态更新函数
-const updateOrderStatus = async (orderId, endpoint, successMsg) => {
-  try {
-    const res = await request.put(`/api/order/${endpoint}/${orderId}`)
-    const json = res.data
-    if (json.code === 200) {
-      ElMessage.success(successMsg)
-      fetchOrders()
-    } else {
-      ElMessage.error(json.message)
-    }
-  } catch (err) {
-    ElMessage.error('操作失败，请检查网络')
-  }
-}
-
 // 1. 去支付 (双渠道选择)
 const handlePay = (order) => {
   ElMessageBox.confirm(
@@ -264,21 +493,38 @@ const handlePay = (order) => {
       center: true
     }
   ).then(() => {
-    // 点击了微信/支付宝
     executePay(order.id, 'WECHAT')
   }).catch((action) => {
-    // 点击了余额支付 (注意排除掉点击右上角X关闭的情况)
     if (action === 'cancel') {
       executePay(order.id, 'BALANCE')
     }
   })
 }
 
+const handleCancel = (order) => {
+  ElMessageBox.prompt('请输入取消原因', '取消订单', {
+    inputPlaceholder: '例如：不想买了/地址填错',
+    confirmButtonText: '确认取消',
+    cancelButtonText: '关闭'
+  }).then(async ({ value }) => {
+    try {
+      const res = await cancelOrderApi(order.id, { reason: value || '买家主动取消' })
+      if (res.code === 200) {
+        ElMessage.success('订单已取消')
+        fetchOrders()
+      } else {
+        ElMessage.error(res.message || '取消失败')
+      }
+    } catch (e) {
+      ElMessage.error('取消订单失败')
+    }
+  }).catch(() => {})
+}
+
 // 真实执行支付的请求
 const executePay = async (orderId, method) => {
   try {
-    const res = await request.put(`/api/order/pay/${orderId}`, null, { params: { method } })
-    const json = res.data
+    const json = await payOrderApi(orderId, method)
     if (json.code === 200) {
       ElMessage.success(method === 'BALANCE' ? '余额支付成功！' : '模拟支付成功！')
       fetchOrders()
@@ -290,44 +536,268 @@ const executePay = async (orderId, method) => {
   }
 }
 
+const openMailShipDialog = (order) => {
+  const defaultCarrier = carrierOptions.value[0]?.code || ''
+  shipDialog.orderId = order.id
+  shipDialog.form.carrierCode = defaultCarrier
+  shipDialog.form.trackingNo = ''
+  shipDialog.visible = true
+}
+
+const submitMailShipment = async () => {
+  if (!shipDialog.orderId) {
+    ElMessage.warning('订单信息无效')
+    return
+  }
+  const carrierCode = String(shipDialog.form.carrierCode || '').trim().toUpperCase()
+  const trackingNo = String(shipDialog.form.trackingNo || '').trim()
+  if (!carrierCode) {
+    ElMessage.warning('请选择快递公司')
+    return
+  }
+  if (!carrierOptions.value.some(item => item.code === carrierCode)) {
+    ElMessage.warning('快递公司无效')
+    return
+  }
+  if (!trackingNo) {
+    ElMessage.warning('运单号不能为空')
+    return
+  }
+
+  shipDialog.submitting = true
+  try {
+    const json = await shipOrderApi(shipDialog.orderId, { carrierCode, trackingNo })
+    if (json.code === 200) {
+      ElMessage.success('已确认发货')
+      shipDialog.visible = false
+      fetchOrders()
+    } else {
+      ElMessage.error(json.message || '发货失败')
+    }
+  } catch (e) {
+    ElMessage.error('发货失败')
+  } finally {
+    shipDialog.submitting = false
+  }
+}
+
 // 2. 确认发货 (卖家)
-const handleShip = (orderId) => {
-  ElMessageBox.confirm('确认已经发货或与买家完成线下交接了吗？', '发货确认', { type: 'warning' }).then(() => {
-    updateOrderStatus(orderId, 'ship', '已确认发货')
-  }).catch(() => {})
+const handleShip = async (order) => {
+  if (order.deliveryMethod === '校园面交') {
+    const addressText = order.meetupAddress || '未填写'
+    try {
+      const { value } = await ElMessageBox.prompt(
+        `买家面交地址：${addressText}\n请输入买家手机号后4位确认交货`,
+        '校园面交确认',
+        {
+          inputPlaceholder: '例如：1234',
+          confirmButtonText: '确认交货',
+          cancelButtonText: '取消'
+        }
+      )
+      const suffix = String(value || '').trim()
+      if (!/^\d{4}$/.test(suffix)) {
+        ElMessage.warning('请输入4位数字后缀')
+        return
+      }
+      const json = await shipOrderApi(order.id, { buyerPhoneSuffix: suffix })
+      if (json.code === 200) {
+        ElMessage.success('已确认面交')
+        fetchOrders()
+      } else {
+        ElMessage.error(json.message || '确认失败')
+      }
+    } catch (e) {
+    }
+    return
+  }
+
+  if (!carrierOptions.value.length) {
+    await loadCarrierOptions()
+  }
+  if (!carrierOptions.value.length) {
+    ElMessage.error('快递公司列表加载失败')
+    return
+  }
+
+  openMailShipDialog(order)
 }
 
 // 3. 确认收货 (买家)
-const handleConfirm = (orderId) => {
-  ElMessageBox.confirm('确认已收到货且没有质量问题吗？确认后钱款将打入卖家余额。', '确认收货', { type: 'warning' }).then(() => {
-    updateOrderStatus(orderId, 'receive', '交易完成，感谢评价！')
-  }).catch(() => {})
+const handleConfirm = async (orderId) => {
+  try {
+    const json = await receiveOrderApi(orderId)
+    if (json.code === 200) {
+      ElMessage.success('交易完成，感谢评价！')
+      fetchOrders()
+    } else {
+      ElMessage.error(json.message || '确认收货失败')
+    }
+  } catch (e) {
+    ElMessage.error('确认收货失败')
+  }
 }
 
 // 4. 申请退款 (买家)
 const handleApplyRefund = (order) => {
-  let msg = order.status === 1 
-    ? '卖家尚未发货，申请后将直接为您退款，确认申请吗？' 
-    : '卖家已发货，申请退款需要卖家同意。确认申请吗？'
-  ElMessageBox.confirm(msg, '申请退款提示', { type: 'warning' }).then(() => {
-    updateOrderStatus(order.id, 'refund/apply', '退款申请成功！')
-  }).catch(() => {})
+  refundDialog.currentOrder = order
+  refundDialog.form.refundType = order.status === 1 || order.deliveryMethod === '校园面交' ? 1 : 2
+  refundDialog.form.amountMode = 'full'
+  refundDialog.form.partialAmount = null
+  refundDialog.form.reasonCode = ''
+  refundDialog.form.reasonDetail = ''
+  refundDialog.form.buyerEvidence = ''
+  refundDialog.visible = true
+}
+
+const submitRefundApply = async () => {
+  if (!refundFormRef.value || !refundDialog.currentOrder) return
+  await refundFormRef.value.validate(async (valid) => {
+    if (!valid) return
+
+    const currentOrder = refundDialog.currentOrder
+    const requestedAmount = refundDialog.form.amountMode === 'full'
+      ? Number(currentOrder.orderPrice)
+      : Number(refundDialog.form.partialAmount)
+
+    if (Number.isNaN(requestedAmount) || requestedAmount <= 0) {
+      ElMessage.warning('请输入有效退款金额')
+      return
+    }
+
+    const selectedReason = refundReasonOptions.find(item => item.value === refundDialog.form.reasonCode)
+    const reasonLabel = selectedReason?.label || '其他'
+    const reason = `${reasonLabel}：${refundDialog.form.reasonDetail}`
+
+    refundDialog.submitting = true
+    try {
+      const json = await applyRefundApi(currentOrder.id, {
+        refundType: refundDialog.form.refundType,
+        requestedAmount,
+        reason,
+        reasonCode: refundDialog.form.reasonCode,
+        reasonDetail: refundDialog.form.reasonDetail,
+        buyerEvidence: refundDialog.form.buyerEvidence || `订单号:${currentOrder.orderNo}`
+      })
+      if (json.code === 200) {
+        ElMessage.success('退款申请已提交')
+        refundDialog.visible = false
+        fetchOrders()
+      } else {
+        ElMessage.error(json.message || '退款申请失败')
+      }
+    } catch (e) {
+      ElMessage.error('退款申请失败')
+    } finally {
+      refundDialog.submitting = false
+    }
+  })
 }
 
 // 5. 同意退款 (卖家)
-const handleApproveRefund = (orderId) => {
-  ElMessageBox.confirm('同意后钱款将原路退回给买家，确认同意吗？', '同意退款', { type: 'warning' }).then(() => {
-    updateOrderStatus(orderId, 'refund/approve', '已同意退款，库存已恢复')
+const handleApproveRefund = (order) => {
+  ElMessageBox.prompt('请输入同意退款金额', '同意退款', {
+    inputPlaceholder: `例如：${order.refundRequestedAmount || order.orderPrice}`,
+    confirmButtonText: '确认同意',
+    cancelButtonText: '取消'
+  }).then(async ({ value }) => {
+    const approvedAmount = Number(value)
+    if (Number.isNaN(approvedAmount) || approvedAmount <= 0) {
+      ElMessage.warning('请输入有效退款金额')
+      return
+    }
+    try {
+      const json = await approveRefundApi(order.id, { approvedAmount })
+      if (json.code === 200) {
+        ElMessage.success('已同意退款')
+        fetchOrders()
+      } else {
+        ElMessage.error(json.message || '同意退款失败')
+      }
+    } catch (e) {
+      ElMessage.error('同意退款失败')
+    }
   }).catch(() => {})
 }
 
 // 6. 拒绝退款 (卖家)
-const handleRejectRefund = (orderId) => {
-  ElMessageBox.confirm('您确定要拒绝买家的退款申请吗？', '拒绝退款', { type: 'warning', confirmButtonText: '残忍拒绝' }).then(() => {
-    updateOrderStatus(orderId, 'refund/reject', '已拒绝买家的退款申请')
+const handleRejectRefund = async (orderId) => {
+  try {
+    const json = await rejectRefundApi(orderId)
+    if (json.code === 200) {
+      ElMessage.success('已拒绝买家的退款申请')
+      fetchOrders()
+    } else {
+      ElMessage.error(json.message || '拒绝退款失败')
+    }
+  } catch (e) {
+    ElMessage.error('拒绝退款失败')
+  }
+}
+
+const handleSubmitReturnTracking = (order) => {
+  ElMessageBox.prompt('请输入买家回寄物流单号', '提交回寄单号', {
+    inputPlaceholder: '例如：YT1234567890'
+  }).then(async ({ value }) => {
+    if (!value) {
+      ElMessage.warning('回寄单号不能为空')
+      return
+    }
+    try {
+      const json = await submitReturnTrackingApi(order.id, { returnTrackingNo: value.trim() })
+      if (json.code === 200) {
+        ElMessage.success('回寄单号已提交')
+        fetchOrders()
+      } else {
+        ElMessage.error(json.message || '提交失败')
+      }
+    } catch (e) {
+      ElMessage.error('提交回寄单号失败')
+    }
   }).catch(() => {})
 }
 
+const handleConfirmReturn = (order) => {
+  ElMessageBox.prompt('请输入确认退款金额', '确认收货并退款', {
+    inputPlaceholder: `例如：${order.refundRequestedAmount || order.orderPrice}`
+  }).then(async ({ value }) => {
+    const approvedAmount = Number(value)
+    if (Number.isNaN(approvedAmount) || approvedAmount <= 0) {
+      ElMessage.warning('请输入有效退款金额')
+      return
+    }
+    try {
+      const json = await confirmReturnApi(order.id, { approvedAmount })
+      if (json.code === 200) {
+        ElMessage.success('已确认收货并退款')
+        fetchOrders()
+      } else {
+        ElMessage.error(json.message || '操作失败')
+      }
+    } catch (e) {
+      ElMessage.error('确认收货并退款失败')
+    }
+  }).catch(() => {})
+}
+
+const handleViewLogistics = async (order) => {
+  logisticsDialog.visible = true
+  logisticsDialog.loading = true
+  logisticsDialog.traces = []
+  try {
+    const json = await getOrderLogisticsApi(order.id)
+    if (json.code === 200) {
+      const traces = json.data?.traces
+      logisticsDialog.traces = Array.isArray(traces) ? traces : []
+    } else {
+      ElMessage.error(json.message || '获取物流轨迹失败')
+    }
+  } catch (e) {
+    ElMessage.error('获取物流轨迹失败')
+  } finally {
+    logisticsDialog.loading = false
+  }
+}
 const handleEscalateAfterReject = (order) => {
   ElMessageBox.confirm('卖家拒绝退款后，可提交客服介入申请。确认提交吗？', '申请客服介入', { type: 'warning' }).then(async () => {
     try {
@@ -390,6 +860,7 @@ onMounted(() => {
     return
   }
   fetchOrders()
+  loadCarrierOptions()
 })
 </script>
 
@@ -410,5 +881,29 @@ onMounted(() => {
 .order-price { width: 150px; text-align: center; border-left: 1px solid #eee; border-right: 1px solid #eee; }
 .price-label { font-size: 12px; color: #999; }
 .price-value { font-size: 18px; color: #ff5000; font-weight: bold; margin-top: 5px; }
-.order-ops { width: 200px; padding-left: 30px; display: flex; flex-direction: column; gap: 10px; }
+.order-ops {
+  width: 220px;
+  padding-left: 20px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  align-content: center;
+  justify-items: stretch;
+  box-sizing: border-box;
+}
+.order-ops .order-action-btn {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.order-ops .el-button + .el-button { margin-left: 0; }
+.tab-badge { line-height: 1; }
+.tab-badge :deep(.el-badge__content) { top: 2px; right: 0; }
 </style>

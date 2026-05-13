@@ -22,7 +22,7 @@
 
     <div class="profile-content">
       <div class="content-header">
-        <h2 class="content-title">{{ activeTab === 'info' ? '卖家信息' : (activeTab === 'goods' ? 'Ta的在售宝贝' : '交易评价') }}</h2>
+        <h2 class="content-title">{{ activeTab === 'info' ? '卖家信息' : (activeTab === 'goods' ? 'Ta的闲置' : '交易评价') }}</h2>
         <el-button type="primary" plain @click="goBack">
           <el-icon><ArrowLeft /></el-icon> 返回商城首页
         </el-button>
@@ -30,7 +30,7 @@
 
       <div v-if="activeTab === 'info'" class="info-section">
         <div class="seller-card">
-          <img :src="getFullAvatarUrl(user.avatar) || '/default-avatar.png'" alt="头像" class="seller-avatar" />
+          <img :src="getFullAvatarUrl(user.avatar) || '/uploads/default-avatar.png'" alt="头像" class="seller-avatar" />
           <div class="seller-brief">
             <h3>{{ user.username }}</h3>
             <p class="signature">{{ user.signature || '这个卖家很懒，还没写个性签名~' }}</p>
@@ -61,18 +61,39 @@
       </div>
 
       <div v-if="activeTab === 'goods'">
-        <el-empty v-if="goodsList.length === 0" description="Ta目前没有在售的闲置物品哦" />
+        <el-empty v-if="goodsList.length === 0" description="Ta还没有发布闲置物品哦" />
         <div v-else class="product-grid">
           <div v-for="goods in goodsList" :key="goods.id" class="product-card" @click="goToGoods(goods.id)">
             <div class="product-image-wrapper">
               <img :src="getFirstImage(goods)" alt="商品图片" class="product-image" />
+              <div v-if="goods.status === 3" class="sold-stamp">卖掉了</div>
             </div>
+
             <div class="product-info">
               <h3 class="product-title">{{ goods.title }}</h3>
-              <div class="product-price-row">
-                <span class="price-symbol">¥</span>
-                <span class="price-current">{{ goods.price }}</span>
+
+              <div class="product-badges">
+                <span v-if="isExcellentSeller(goods)" class="badge-credit">卖家信用优秀</span>
+                <span v-for="(method, idx) in getDeliveryMethods(goods)" :key="`${goods.id}-dm-${idx}`" class="badge-delivery">
+                  {{ method }}
+                </span>
               </div>
+
+              <div class="product-price-row">
+                <div class="price-main">
+                  <span class="price-symbol">¥</span>
+                  <span class="price-current">{{ goods.price != null ? goods.price : '面议' }}</span>
+                  <span v-if="goods.originalPrice" class="price-original">¥{{ goods.originalPrice }}</span>
+                </div>
+                <span class="badge-want price-want">{{ goods.favoritesCount || goods.likes || 0 }}人想要</span>
+              </div>
+
+              <div class="product-condition">
+                <el-tag size="small" :type="getConditionTagType(goods.conditionLevel || goods.condition_level)" effect="dark">
+                  {{ goods.conditionLevel || goods.condition_level || '成色未知' }}
+                </el-tag>
+              </div>
+
               <div class="product-meta">
                 <span>曝光 {{ goods.viewCount || goods.views || 0 }}</span>
                 <span>收藏 {{ goods.favoritesCount || goods.likes || 0 }}</span>
@@ -99,6 +120,14 @@
                 <el-rate :model-value="r.score" disabled size="small" style="margin-left: 8px;" />
                 <span class="review-time">{{ formatTime(r.createTime) }}</span>
               </div>
+              <div v-if="r.goodsId || r.goodsTitle" class="review-goods">
+                <span class="review-goods-label">评价商品：</span>
+                <span
+                  class="review-goods-title"
+                  :class="{ 'review-goods-link': r.goodsId }"
+                  @click="r.goodsId && goToGoods(r.goodsId)"
+                >{{ r.goodsTitle || ('商品 #' + r.goodsId) }}</span>
+              </div>
               <div class="review-content">{{ r.content || '该用户没有填写评价内容' }}</div>
             </div>
           </div>
@@ -114,6 +143,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
 import { User, Goods, ArrowLeft, ChatLineRound } from '@element-plus/icons-vue'
+import { toStaticUrl } from '@/utils/url'
 
 const route = useRoute()
 const router = useRouter()
@@ -127,13 +157,13 @@ const reviews = ref({ data: [], avgScore: 0, total: 0 })
 
 // 获取完整的头像地址
 const getFullAvatarUrl = (path) => {
-  if (!path) return '/default-avatar.png'
-  return path.startsWith('http') ? path : `http://localhost:8080${path}`
+  if (!path) return '/uploads/default-avatar.png'
+  return toStaticUrl(path)
 }
 
 // 提取商品封面图逻辑 (和商城主页保持一致)
 const getFirstImage = (item) => {
-  if (!item) return '/default-placeholder.png';
+  if (!item) return '/uploads/default-placeholder.png';
   const imgs = item.images || item.coverImg || item.cover_img;
   
   let resultImg = null;
@@ -157,11 +187,8 @@ const getFirstImage = (item) => {
     }
   }
 
-  if (!resultImg) return '/default-placeholder.png';
-  if (!resultImg.startsWith('http')) {
-    resultImg = `http://localhost:8080${resultImg.startsWith('/') ? resultImg : '/' + resultImg}`;
-  }
-  return resultImg;
+  if (!resultImg) return '/uploads/default-placeholder.png';
+  return toStaticUrl(resultImg);
 }
 
 // 加载公开的用户信息 (注意这里隐藏了邮箱等敏感信息)
@@ -180,7 +207,7 @@ const loadGoodsList = async () => {
     const res = await axios.get(`/api/user/public-goods/${userId}`)
     goodsList.value = res.data
   } catch (e) {
-    ElMessage.error('加载在售闲置失败')
+    ElMessage.error('加载闲置失败')
   }
 }
 
@@ -209,7 +236,30 @@ const formatTime = (time) => time ? String(time).replace('T', ' ').slice(0, 16) 
 const goBack = () => router.push('/shopping')
 
 const goToGoods = (id) => {
-  router.push(`/goods/${id}`) // 路由跳转到商品详情
+  router.push(`/goods/${id}`)
+}
+
+const getConditionTagType = (condition) => {
+  const text = (condition || '').toString()
+  if (!text) return 'info'
+  if (text.includes('全新') || text.includes('99')) return 'success'
+  if (text.includes('95') || text.includes('9成新') || text.includes('9 成新')) return ''
+  if (text.includes('8成新') || text.includes('8 成新')) return 'warning'
+  if (text.includes('有明显') || text.includes('痕迹')) return 'danger'
+  if (text.includes('未知')) return 'info'
+  return 'info'
+}
+
+const getDeliveryMethods = (goods) => {
+  const raw = goods?.deliveryMethods || goods?.deliveryMethod || ''
+  if (Array.isArray(raw)) return raw.filter(Boolean)
+  if (!raw) return []
+  return String(raw).split(',').map(item => item.trim()).filter(Boolean)
+}
+
+const isExcellentSeller = (goods) => {
+  const score = Number(goods?.sellerCreditScore ?? user.value?.creditScore)
+  return Number.isFinite(score) && score >= 90
 }
 
 onMounted(() => {
@@ -327,77 +377,152 @@ onMounted(() => {
   font-weight: bold;
 }
 
-/* 商品卡片网格样式 (高度复用商城主页样式) */
+/* 商品卡片网格样式（与商城首页一致） */
 .product-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 18px;
 }
 
 .product-card {
   background: #fff;
-  border-radius: 8px;
-  border: 1px solid #ebeef5;
+  border-radius: 14px;
   overflow: hidden;
+  border: 1px solid #e6edf8;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.25s ease;
   display: flex;
   flex-direction: column;
 }
-
 .product-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+  transform: translateY(-4px);
+  box-shadow: 0 16px 30px rgba(37, 99, 235, 0.16);
+  border-color: #c7dafd;
 }
 
 .product-image-wrapper {
   position: relative;
   width: 100%;
-  padding-top: 100%; 
-  background-color: #f8f8f8;
+  padding-top: 100%;
+  background: linear-gradient(145deg, #f7faff, #eef4fc);
 }
 
 .product-image {
   position: absolute;
-  top: 0; left: 0;
-  width: 100%; height: 100%;
-  object-fit: cover; 
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
-.product-info {
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  flex-grow: 1;
+.sold-stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  padding: 10px 22px;
+  border: 2px solid #d1d5db;
+  border-radius: 8px;
+  background: rgba(55, 55, 55, 0.88);
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  white-space: nowrap;
+  transform: translate(-50%, -50%) rotate(-12deg);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.22);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
 }
 
+.product-info { padding: 12px 14px; display: flex; flex-direction: column; flex-grow: 1; }
 .product-title {
-  font-size: 14px;
-  color: #333;
+  font-size: 15px;
+  color: #111827;
   margin: 0 0 10px 0;
-  line-height: 1.4;
+  line-height: 1.45;
+  line-clamp: 2;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  font-weight: 600;
+}
+
+.product-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.product-badges span {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.badge-credit {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+.badge-delivery {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+.badge-want {
+  background: #fff1f2;
+  color: #e11d48;
+  border: 1px solid #fecdd3;
 }
 
 .product-price-row {
-  color: #ff5000;
+  color: #ef4444;
   margin-top: auto;
   margin-bottom: 8px;
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.price-main {
+  display: inline-flex;
   align-items: baseline;
+  min-width: 0;
+}
+.price-want {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  font-size: 11px;
+}
+.price-symbol { font-size: 14px; font-weight: 600; }
+.price-current { font-size: 23px; font-weight: 800; }
+.price-original {
+  font-size: 12px;
+  color: #94a3b8;
+  text-decoration: line-through;
+  margin-left: 8px;
 }
 
-.price-symbol { font-size: 12px; font-weight: bold; }
-.price-current { font-size: 18px; font-weight: bold; }
+.product-condition {
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+}
 
 .product-meta {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   font-size: 12px;
-  color: #999;
+  color: #94a3b8;
+  border-top: 1px solid #edf2fa;
+  padding-top: 8px;
 }
 
 /* 评价样式 */
@@ -409,5 +534,10 @@ onMounted(() => {
 .review-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .reviewer-name { font-weight: 600; font-size: 14px; }
 .review-time { margin-left: auto; font-size: 12px; color: #909399; }
+.review-goods { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #606266; margin-bottom: 6px; }
+.review-goods-label { color: #909399; }
+.review-goods-title { max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review-goods-link { color: #409eff; cursor: pointer; }
+.review-goods-link:hover { text-decoration: underline; }
 .review-content { font-size: 14px; color: #606266; line-height: 1.6; }
 </style>

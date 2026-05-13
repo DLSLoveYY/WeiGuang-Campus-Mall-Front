@@ -56,6 +56,7 @@ import SockJS from 'sockjs-client'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/request'
 import { useUserStore } from '@/store/user'
+import { toSockJsUrl, toStaticUrl } from '@/utils/url'
 
 const props = defineProps({
   visible: { type: Boolean, required: true },
@@ -78,8 +79,8 @@ let stompClient = null
 let localIdCounter = 0
 
 const getAvatar = (path) => {
-  if (!path) return '/default-avatar.png'
-  return path.startsWith('http') ? path : `http://localhost:8080${path}`
+  if (!path) return '/uploads/default-avatar.png'
+  return toStaticUrl(path)
 }
 
 const scrollToBottom = async () => {
@@ -120,7 +121,7 @@ const connectWs = () => {
   if (stompClient) return
   const token = localStorage.getItem('token')
   stompClient = new Client({
-    webSocketFactory: () => new SockJS('http://localhost:8080/ws'),
+    webSocketFactory: () => new SockJS(toSockJsUrl('/ws')),
     connectHeaders: { Authorization: `Bearer ${token}` },
     reconnectDelay: 5000,
     onConnect: () => {

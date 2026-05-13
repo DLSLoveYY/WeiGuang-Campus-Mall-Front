@@ -49,15 +49,33 @@
 
         <el-row :gutter="20">
           <el-col :span="24">
-            <el-form-item label="交易方式" prop="deliveryType">
-              <el-radio-group v-model="form.deliveryType">
-                <el-radio value="自提">自提</el-radio>
-                <el-radio value="校园面交">校园面交</el-radio>
-                <el-radio value="邮寄">邮寄</el-radio>
-              </el-radio-group>
+            <el-form-item label="交易方式" prop="deliveryMethods">
+              <el-checkbox-group v-model="form.deliveryMethods">
+                <el-checkbox label="校园面交">校园面交</el-checkbox>
+                <el-checkbox label="邮寄">邮寄</el-checkbox>
+              </el-checkbox-group>
             </el-form-item>
           </el-col>
         </el-row>
+
+        <el-form-item v-if="form.deliveryMethods.includes('校园面交')" label="交易地址">
+          <el-radio-group v-model="tradeAddressMode" style="margin-bottom: 8px;">
+            <el-radio-button label="saved">从地址簿选择</el-radio-button>
+            <el-radio-button label="manual">现场填写</el-radio-button>
+          </el-radio-group>
+          <el-select v-if="tradeAddressMode === 'saved'" v-model="selectedAddressId" placeholder="请选择交易地址" style="width:100%;" @change="syncTradeAddressFromSaved">
+            <el-option v-for="addr in addressList" :key="addr.id" :label="formatAddress(addr)" :value="addr.id" />
+          </el-select>
+          <el-input
+            v-else
+            v-model="form.tradeAddress"
+            type="textarea"
+            :rows="2"
+            maxlength="120"
+            show-word-limit
+            placeholder="请输入面交地点"
+          />
+        </el-form-item>
 
         <el-form-item label="商品封面" prop="coverImg">
           <el-upload
@@ -97,7 +115,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { ElMessage } from 'element-plus'
@@ -106,6 +124,8 @@ import '@toast-ui/editor/dist/toastui-editor.css'
 import Editor from '@toast-ui/editor'
 import EmojiPicker from 'vue3-emoji-picker'
 import 'vue3-emoji-picker/css'
+import { listAddressApi } from '@/api/address'
+import { formatAddressText } from '@/utils/address'
 
 const route = useRoute()
 const router = useRouter()
@@ -121,10 +141,15 @@ const form = ref({
   originalPrice: undefined,
   category: '数码电子',
   conditionLevel: '9成新',
-  deliveryType: '校园面交',
+  deliveryMethods: ['校园面交'],
   coverImg: '',
-  content: ''
+  content: '',
+  tradeAddress: ''
 })
+
+const addressList = ref([])
+const selectedAddressId = ref(null)
+const tradeAddressMode = ref('saved')
 
 const rules = {
   title: [{ required: true, message: '请输入商品标题', trigger: 'blur' }],
@@ -182,7 +207,11 @@ const loadGoodsData = async () => {
       form.value.originalPrice = goodsData.originalPrice
       form.value.category = goodsData.category || '数码电子'
       form.value.conditionLevel = goodsData.conditionLevel || goodsData.condition_level || '9成新'
-      form.value.deliveryType = goodsData.deliveryMethod || '校园面交'
+      const parsedMethods = goodsData.deliveryMethods
+        ? String(goodsData.deliveryMethods).split(',').map(i => i.trim()).filter(Boolean)
+        : [goodsData.deliveryMethod || '校园面交']
+      form.value.deliveryMethods = parsedMethods.map(item => (item === '自提' || item === '买家自提') ? '校园面交' : item)
+      form.value.tradeAddress = goodsData.tradeAddress || ''
       form.value.coverImg = getFirstImage(goodsData)
       form.value.content = goodsData.description || ''
 
@@ -204,8 +233,7 @@ const loadGoodsData = async () => {
             })
             const uploadJson = await uploadRes.json()
             if (uploadRes.ok && uploadJson.url) {
-              const fullUrl = `http://localhost:8080${uploadJson.url}`
-              callback(fullUrl, blob.name)
+              callback(uploadJson.url, blob.name)
             } else {
               ElMessage.error(uploadJson.error || '上传失败')
             }
@@ -221,10 +249,22 @@ const loadGoodsData = async () => {
   }
 }
 
+const formatAddress = (addr) => formatAddressText(addr)
+
+const syncTradeAddressFromSaved = (addressId) => {
+  const matched = addressList.value.find(item => Number(item.id) === Number(addressId))
+  form.value.tradeAddress = matched ? formatAddress(matched) : ''
+}
+
+watch(tradeAddressMode, (mode) => {
+  if (mode === 'saved') {
+    syncTradeAddressFromSaved(selectedAddressId.value)
+  }
+})
 // 封面图上传逻辑
 const handleCoverSuccess = (res) => {
   if (res.url) {
-    form.value.coverImg = `http://localhost:8080${res.url}`
+    form.value.coverImg = res.url
     formRef.value.clearValidate('coverImg') 
     ElMessage.success('封面上传成功')
   } else {
@@ -253,8 +293,17 @@ const submitEdit = async () => {
       ElMessage.warning('商品详情不能为空')
       return
     }
+    if (!form.value.deliveryMethods.length) {
+      ElMessage.warning('请至少选择一种交易方式')
+      return
+    }
+    if (form.value.deliveryMethods.includes('校园面交') && !form.value.tradeAddress.trim()) {
+      ElMessage.warning('请填写或选择交易地址')
+      return
+    }
 
     try {
+      const normalizedMethods = form.value.deliveryMethods.map(item => (item === '自提' || item === '买家自提') ? '校园面交' : item)
       const updatePayload = {
         id: goodsId,
         title: form.value.title,
@@ -262,7 +311,9 @@ const submitEdit = async () => {
         originalPrice: form.value.originalPrice,
         category: form.value.category,
         conditionLevel: form.value.conditionLevel,
-        deliveryMethod: form.value.deliveryType,
+        deliveryMethod: normalizedMethods[0],
+        deliveryMethods: normalizedMethods.join(','),
+        tradeAddress: normalizedMethods.includes('校园面交') ? form.value.tradeAddress : '',
         images: form.value.coverImg,
         description: form.value.content
       }
@@ -307,6 +358,16 @@ const cancel = () => {
 onMounted(() => {
   loadGoodsData()
   document.addEventListener('click', handleClickOutside)
+  listAddressApi().then((res) => {
+    addressList.value = res.code === 200 && Array.isArray(res.data) ? res.data : []
+    const defaultAddress = addressList.value.find(item => item.isDefault === 1)
+    if (defaultAddress && !form.value.tradeAddress) {
+      selectedAddressId.value = defaultAddress.id
+      syncTradeAddressFromSaved(defaultAddress.id)
+    }
+  }).catch(() => {
+    addressList.value = []
+  })
 })
 
 onBeforeUnmount(() => {
