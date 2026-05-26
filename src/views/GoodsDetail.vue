@@ -32,9 +32,9 @@
           <div class="price-row">
             <span class="price-label">二手价</span>
             <span class="price-symbol">¥</span>
-            <span class="price-current">{{ goods.price != null ? goods.price : '面议' }}</span>
-            <span class="price-original" v-if="goods.originalPrice || goods.original_price">
-              原价: ¥{{ goods.originalPrice || goods.original_price }}
+            <span class="price-current">{{ displayPrice != null ? displayPrice : '面议' }}</span>
+            <span class="price-original" v-if="displayOriginalPrice">
+              原价: ¥{{ displayOriginalPrice }}
             </span>
           </div>
         </div>
@@ -62,8 +62,8 @@
           </el-descriptions>
           <el-descriptions :column="1" size="small" border>
           <el-descriptions-item label="剩余库存">
-            <el-tag :type="goods.stock > 0 ? 'success' : 'danger'" size="small">
-              {{ goods.stock }} 件
+            <el-tag :type="displayStock > 0 ? 'success' : 'danger'" size="small">
+              {{ displayStock }} 件
             </el-tag>
           </el-descriptions-item>
 
@@ -106,15 +106,34 @@
           </el-button>
         </div>
 
+        <div v-if="variantList.length" class="variant-selector">
+          <div class="variant-title">{{ variantName }}</div>
+          <div class="variant-options">
+            <button
+              v-for="variant in variantList"
+              :key="variant.id"
+              type="button"
+              class="variant-option"
+              :class="{ active: selectedVariantId === variant.id, disabled: Number(variant.stock || 0) <= 0 }"
+              :disabled="Number(variant.stock || 0) <= 0"
+              @click="selectVariant(variant.id)"
+            >
+              <div class="variant-option-name">{{ variant.optionName }}</div>
+              <div class="variant-option-meta">¥{{ variant.price }} · 库存 {{ variant.stock || 0 }}</div>
+              <div v-if="variant.description" class="variant-option-desc">{{ variant.description }}</div>
+            </button>
+          </div>
+        </div>
+
         <div class="action-buttons">
-          <el-button 
-            type="danger" 
-            size="large" 
-            style="width: 150px;" 
-            :disabled="goods.status !== 1 || goods.stock <= 0"
+          <el-button
+            type="danger"
+            size="large"
+            style="width: 150px;"
+            :disabled="goods.status !== 1 || displayStock <= 0 || (variantList.length > 0 && !selectedVariantId)"
             @click="openOrderDialog"
           >
-            {{ goods.stock > 0 ? (goods.status === 1 ? '立即购买' : '暂时无法购买') : '已售罄' }}
+            {{ displayStock > 0 ? (goods.status === 1 ? '立即购买' : '暂时无法购买') : '已售罄' }}
           </el-button>
           <el-button
             :icon="isFavorited ? 'el-icon-star-on' : 'el-icon-star-off'"
@@ -132,6 +151,31 @@
       <div class="section-title">商品详情</div>
       <el-divider />
       <div class="content" v-html="htmlContent" />
+    </div>
+
+    <div class="review-section">
+      <div class="section-title">商品评价</div>
+      <el-divider />
+      <div v-if="reviewsLoading" v-loading="true" style="min-height: 120px;" />
+      <template v-else>
+        <div class="review-summary" v-if="goodsReviews.total > 0">
+          <span class="avg-score">{{ goodsReviews.avgScore }}</span>
+          <el-rate :model-value="goodsReviews.avgScore" disabled show-score text-color="#ff9900" />
+          <span class="review-count">共 {{ goodsReviews.total }} 条评价</span>
+        </div>
+        <el-empty v-if="goodsReviews.data.length === 0" description="暂无商品评价" />
+        <div v-else class="review-list">
+          <div v-for="r in goodsReviews.data" :key="r.id" class="review-item">
+            <div class="review-header">
+              <el-avatar :src="getAvatarUrl(r.reviewerAvatar)" size="small" />
+              <span class="reviewer-name">{{ r.reviewerName || '匿名买家' }}</span>
+              <el-rate :model-value="r.score" disabled size="small" style="margin-left: 8px;" />
+              <span class="review-time">{{ formatTime(r.createTime) }}</span>
+            </div>
+            <div class="review-content">{{ r.content || '该买家没有填写评价内容' }}</div>
+          </div>
+        </div>
+      </template>
     </div>
 
     <div class="comment-section">
@@ -259,8 +303,14 @@
     <el-form-item label="商品名称">
       <el-text truncated>{{ goods.title }}</el-text>
     </el-form-item>
+    <el-form-item v-if="variantList.length" label="已选规格">
+      <div>
+        <div>{{ variantName }}：{{ selectedVariant?.optionName || '未选择' }}</div>
+        <div v-if="selectedVariant?.description" style="font-size:12px;color:#909399;margin-top:4px;">{{ selectedVariant.description }}</div>
+      </div>
+    </el-form-item>
     <el-form-item label="支付金额">
-      <span style="color: #ff5000; font-size: 20px; font-weight: bold;">¥ {{ goods.price }}</span>
+      <span style="color: #ff5000; font-size: 20px; font-weight: bold;">¥ {{ displayPrice }}</span>
       <span style="font-size: 12px; color: #999; margin-left: 10px;">(实际应付以后端订单结算为准)</span>
     </el-form-item>
     <el-form-item label="交易方式">
@@ -316,7 +366,7 @@
       <el-cascader
         v-model="quickAddressForm.region"
         :options="regionOptions"
-        :props="{ expandTrigger: 'hover', emitPath: true }"
+        :props="{ expandTrigger: 'hover', emitPath: true, value: 'label', label: 'label' }"
         filterable
         clearable
         style="width:100%;"
@@ -347,6 +397,7 @@
 import { ref, onMounted, onUnmounted, nextTick, computed, reactive, watchEffect, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import axios from 'axios'
 import { marked } from 'marked'
 import { useUserStore } from '@/store/user'
 import Editor from '@toast-ui/editor'
@@ -420,6 +471,8 @@ const goods = ref(null)
 const seller = ref(null) // 🚀 新增：保存卖家的独立信息
 const htmlContent = ref('')
 const imageList = computed(() => getImageList(goods.value))
+const reviewsLoading = ref(false)
+const goodsReviews = ref({ data: [], avgScore: 0, total: 0 })
 
 const mode = route.query.from || ''
 const id = route.params.id
@@ -459,6 +512,14 @@ const orderForm = reactive({
   meetupAddress: '',
   meetupPhone: ''
 })
+const selectedVariantId = ref(null)
+
+const variantList = computed(() => Array.isArray(goods.value?.variants) ? goods.value.variants : [])
+const variantName = computed(() => variantList.value[0]?.variantName || '商品规格')
+const selectedVariant = computed(() => variantList.value.find(item => Number(item.id) === Number(selectedVariantId.value)) || null)
+const displayPrice = computed(() => selectedVariant.value?.price ?? goods.value?.price ?? null)
+const displayOriginalPrice = computed(() => selectedVariant.value?.originalPrice ?? goods.value?.originalPrice ?? goods.value?.original_price ?? null)
+const displayStock = computed(() => Number(selectedVariant.value?.stock ?? goods.value?.stock ?? 0))
 
 const availableDeliveryMethods = computed(() => {
   const raw = goods.value?.deliveryMethods || goods.value?.delivery_methods
@@ -529,10 +590,18 @@ const openOrderDialog = async () => {
     ElMessage.warning('这是你自己发布的商品哦')
     return
   }
+  if (variantList.value.length > 0 && !selectedVariantId.value) {
+    ElMessage.warning(`请先选择${variantName.value}`)
+    return
+  }
   if (orderForm.deliveryMethod === '邮寄') {
     await loadAddressList()
   }
   showOrderDialog.value = true
+}
+
+const selectVariant = (variantId) => {
+  selectedVariantId.value = variantId
 }
 
 const pagedTopLevelComments = computed(() => {
@@ -664,34 +733,51 @@ const submitComment = async () => {
 // 🚀 修改后的 loadGoods
 const loadGoods = async () => {
   try {
-    const res = await fetch(`/api/goods/detail/${id}`, { 
+    const res = await fetch(`/api/goods/detail/${id}`, {
       headers: userStore.token ? { Authorization: `Bearer ${userStore.token}` } : {}
     })
     const json = await res.json()
-    
-    if (json.code === 200 || json.data) { 
-      // 这一步拿到了 { goods: {...}, seller: {...}, isFavorited: ... }
-      const data = json.data || json 
-      console.log("加载到的数据结构:", data) 
 
-      // ✅ 核心修复：精准取值！
-      // 1. 把 data 里的 goods 对象赋值给 goods.value
-      goods.value = data.goods 
-      
-      // 2. 把 data 里的 seller 对象赋值给 seller.value (不用再单独发 fetchSellerInfo 请求了！)
-      seller.value = data.seller 
-      
-      // 3. 详情文本也要从 data.goods 里面取
+    if (json.code === 200 || json.data) {
+      const data = json.data || json
+      console.log("加载到的数据结构:", data)
+
+      goods.value = data.goods
+      seller.value = data.seller
+      if (Array.isArray(data.goods?.variants) && data.goods.variants.length > 0) {
+        selectedVariantId.value = data.goods.variants.find(item => Number(item.stock || 0) > 0)?.id || data.goods.variants[0].id
+      } else {
+        selectedVariantId.value = null
+      }
       htmlContent.value = data.goods?.description || data.goods?.content || ''
-      
-      // 4. 获取收藏状态
       isFavorited.value = !!data.isFavorited
+      await loadGoodsReviews()
 
-    } else { 
-      ElMessage.error(json.message || '商品不存在') 
+    } else {
+      ElMessage.error(json.message || '商品不存在')
     }
-  } catch (err) { 
-    ElMessage.error('加载商品失败') 
+  } catch (err) {
+    ElMessage.error('加载商品失败')
+  }
+}
+
+const loadGoodsReviews = async () => {
+  reviewsLoading.value = true
+  try {
+    const res = await axios.get(`/api/review/goods/${id}`)
+    if (res.data.code === 200) {
+      goodsReviews.value = {
+        data: Array.isArray(res.data.data) ? res.data.data : [],
+        avgScore: res.data.avgScore || 0,
+        total: res.data.total || 0
+      }
+    } else {
+      goodsReviews.value = { data: [], avgScore: 0, total: 0 }
+    }
+  } catch (e) {
+    goodsReviews.value = { data: [], avgScore: 0, total: 0 }
+  } finally {
+    reviewsLoading.value = false
   }
 }
 
@@ -951,6 +1037,10 @@ const handleCreateOrder = async () => {
     ElMessage.warning('当前商品不支持该交易方式')
     return
   }
+  if (variantList.value.length > 0 && !selectedVariantId.value) {
+    ElMessage.warning(`请选择${variantName.value}`)
+    return
+  }
   if (orderForm.deliveryMethod === '校园面交') {
     if (!orderForm.meetupAddress.trim()) {
       ElMessage.warning('请填写详细面交地址')
@@ -970,6 +1060,7 @@ const handleCreateOrder = async () => {
   try {
     const json = await createOrderApi({
       goodsId: Number(id),
+      variantId: selectedVariantId.value ? Number(selectedVariantId.value) : null,
       deliveryMethod: orderForm.deliveryMethod,
       meetupAddress: orderForm.deliveryMethod === '校园面交' ? orderForm.meetupAddress : null,
       meetupPhone: orderForm.deliveryMethod === '校园面交' ? orderForm.meetupPhone : null,
@@ -1174,6 +1265,16 @@ const executeImmediatePay = async (orderId, method) => {
   border-radius: 8px;
 }
 
+.review-section { margin-top: 40px; }
+.review-summary { display: flex; align-items: center; gap: 12px; padding: 16px; background: #fff9f0; border-radius: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.avg-score { font-size: 36px; font-weight: bold; color: #ff9900; line-height: 1; }
+.review-count { font-size: 13px; color: #909399; }
+.review-list { display: flex; flex-direction: column; gap: 12px; }
+.review-item { border: 1px solid #ebeef5; border-radius: 8px; padding: 14px 18px; background: #fff; }
+.review-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.reviewer-name { font-weight: 600; font-size: 14px; }
+.review-time { margin-left: auto; font-size: 12px; color: #909399; }
+.review-content { font-size: 14px; color: #606266; line-height: 1.6; white-space: pre-wrap; }
 .comment-section { margin-top: 50px; }
 .no-comments { color: #aaa; font-style: italic; margin: 20px 0; text-align: center; }
 .comment-list { margin-top: 20px; }

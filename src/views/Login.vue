@@ -84,7 +84,11 @@ const login = async () => {
       userStore.setRefreshToken(res.refreshToken || '')
       userStore.setUsername(res.username)
       userStore.setAdmin(res.isAdmin)
-      userStore.userId = res.id
+      userStore.setUserId(res.id)
+      userStore.setAvatar(res.avatar)
+      userStore.setSignature(res.signature)
+      userStore.setGender(res.gender)
+      userStore.setAge(res.age)
       localStorage.setItem('token', res.accessToken || res.token)
 
       ElMessage.success({

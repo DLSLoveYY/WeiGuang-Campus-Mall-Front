@@ -57,9 +57,9 @@
       </div>
 
       <div class="search-container">
-        <el-input 
-          v-model="searchQuery" 
-          placeholder="搜索闲置商品、书籍、数码..." 
+        <el-input
+          v-model="searchQuery"
+          placeholder="支持商品关键词、卖家用户名搜索"
           class="search-box"
           size="large"
           @keyup.enter="handleSearch"
@@ -165,10 +165,11 @@
               @change="applyFilters"
             >
               <el-option label="全新" value="全新" />
+              <el-option label="99新" value="99新" />
+              <el-option label="95新" value="95新" />
               <el-option label="9成新" value="9成新" />
               <el-option label="8成新" value="8成新" />
-              <el-option label="有使用痕迹" value="有使用痕迹" />
-              <el-option label="成色未知" value="成色未知" />
+              <el-option label="有明显使用痕迹" value="有明显使用痕迹" />
             </el-select>
 
             <el-select v-model="filters.deliveryMethod" placeholder="交易方式" style="width:140px" @change="applyFilters">
@@ -411,7 +412,7 @@ const buyerProfilePoint = ref({ lng: null, lat: null })
 const customRefPoint = ref({ lng: null, lat: null })
 const locatingRefPoint = ref(false)
 const categories = ref(['数码电子', '书籍教材', '生活用品', '服饰美妆', '其他闲置'])
-const conditionOptions = ref(['全新', '9成新', '8成新', '有使用痕迹', '成色未知'])
+const conditionOptions = ref(['全新', '99新', '95新', '9成新', '8成新', '有明显使用痕迹'])
 const deliveryMethods = ref(['校园面交', '邮寄'])
 
 // ==================== 通知角标 ====================
@@ -554,6 +555,7 @@ const fetchBuyerProfilePoint = async () => {
   }
   try {
     const data = await getUserInfoApi()
+    userStore.setAvatar(data?.avatar || '')
     buyerProfilePoint.value = {
       lng: data?.profileLng != null ? Number(data.profileLng) : null,
       lat: data?.profileLat != null ? Number(data.profileLat) : null
@@ -781,7 +783,7 @@ const isExcellentSeller = (goods) => {
 
 const getTopbarAvatar = () => {
   const avatar = userStore.avatar || ''
-  if (!avatar) return 'https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png'
+  if (!avatar) return toStaticUrl('/uploads/default-avatar.png')
   return toStaticUrl(avatar)
 }
 

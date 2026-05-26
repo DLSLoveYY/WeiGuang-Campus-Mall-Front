@@ -27,7 +27,7 @@
           <el-table-column prop="createTime" label="提交时间" width="180" />
           <el-table-column label="操作" width="280">
             <template #default="{ row }">
-              <el-button size="small" @click="goToRealGoodsEdit(row.id, 'review')">编辑</el-button>
+              <el-button size="small" @click="goToGoodsView(row.id, 'review')">查看</el-button>
               <el-button size="small" type="success" @click="approveGoods(row.id)">通过</el-button>
               <el-button size="small" type="danger" @click="rejectGoods(row.id)">驳回</el-button>
             </template>
@@ -364,6 +364,11 @@ const unbanUser = async (username) => {
 const goToRealGoodsEdit = (id, fromMenu = 'goods') => {
   localStorage.setItem('adminActiveMenu', fromMenu)
   router.push(`/goods/edit/${id}?admin=1&from=${fromMenu}`)
+}
+
+const goToGoodsView = (id, fromMenu = 'review') => {
+  localStorage.setItem('adminActiveMenu', fromMenu)
+  router.push(`/goods/${id}?admin=1&from=${fromMenu}`)
 }
 
 const openUserEdit = (row) => {

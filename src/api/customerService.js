@@ -8,6 +8,10 @@ export const getCaseDetailApi = (id) => {
   return request.get(`/api/cs/case/${id}`).then(res => res.data)
 }
 
+export const getCaseFullDetailApi = (id) => {
+  return request.get(`/api/cs/case/${id}/full-detail`).then(res => res.data)
+}
+
 export const listCaseActionsApi = (id) => {
   return request.get(`/api/cs/case/${id}/actions`).then(res => res.data)
 }

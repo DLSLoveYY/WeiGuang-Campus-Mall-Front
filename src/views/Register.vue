@@ -72,11 +72,42 @@
         </div>
       </el-form>
     </el-card>
+
+    <el-dialog v-model="cropDialogVisible" title="裁剪头像" width="520px">
+      <div class="crop-area">
+        <img
+          v-if="cropImageUrl"
+          ref="cropImageRef"
+          :src="cropImageUrl"
+          :style="cropImageStyle"
+          class="crop-image"
+          @load="handleCropImageLoad"
+        />
+      </div>
+      <div class="crop-controls">
+        <div class="crop-control">
+          <span>缩放</span>
+          <el-slider v-model="cropScale" :min="1" :max="3" :step="0.01" />
+        </div>
+        <div class="crop-control">
+          <span>水平移动</span>
+          <el-slider v-model="cropOffsetX" :min="-150" :max="150" :step="1" />
+        </div>
+        <div class="crop-control">
+          <span>垂直移动</span>
+          <el-slider v-model="cropOffsetY" :min="-150" :max="150" :step="1" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="cancelCrop">取消</el-button>
+        <el-button type="primary" :loading="avatarUploading" @click="confirmCrop">确认裁剪</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive, ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
@@ -113,6 +144,22 @@ const rules = {
 
 const avatarFile = ref(null)
 const avatarPreview = ref(null)
+const cropDialogVisible = ref(false)
+const cropImageUrl = ref('')
+const cropImageRef = ref(null)
+const cropScale = ref(1)
+const cropOffsetX = ref(0)
+const cropOffsetY = ref(0)
+const cropBaseScale = ref(1)
+const avatarUploading = ref(false)
+const cropSize = 260
+
+const cropImageStyle = computed(() => {
+  const scale = cropBaseScale.value * cropScale.value
+  return {
+    transform: `translate(-50%, -50%) translate(${cropOffsetX.value}px, ${cropOffsetY.value}px) scale(${scale})`
+  }
+})
 
 // 触发隐藏的文件上传框
 const triggerFileInput = () => {
@@ -124,25 +171,64 @@ const handleAvatarChange = async (e) => {
   if (!file) return
 
   avatarFile.value = file
-  avatarPreview.value = URL.createObjectURL(file)
+  if (cropImageUrl.value) URL.revokeObjectURL(cropImageUrl.value)
+  cropImageUrl.value = URL.createObjectURL(file)
+  cropScale.value = 1
+  cropOffsetX.value = 0
+  cropOffsetY.value = 0
+  cropBaseScale.value = 1
+  cropDialogVisible.value = true
+  e.target.value = ''
+}
 
-  const formData = new FormData()
-  formData.append('file', file)
+const handleCropImageLoad = () => {
+  const img = cropImageRef.value
+  if (!img) return
+  const { naturalWidth, naturalHeight } = img
+  if (!naturalWidth || !naturalHeight) return
+  cropBaseScale.value = Math.max(cropSize / naturalWidth, cropSize / naturalHeight)
+}
 
+const cancelCrop = () => {
+  cropDialogVisible.value = false
+}
+
+const confirmCrop = async () => {
+  const img = cropImageRef.value
+  if (!img) return
+  avatarUploading.value = true
   try {
+    const canvas = document.createElement('canvas')
+    canvas.width = cropSize
+    canvas.height = cropSize
+    const ctx = canvas.getContext('2d')
+    const scale = cropBaseScale.value * cropScale.value
+    ctx.translate(cropSize / 2 + cropOffsetX.value, cropSize / 2 + cropOffsetY.value)
+    ctx.scale(scale, scale)
+    ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2)
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
+    if (!blob) {
+      ElMessage.error('裁剪失败，请重试')
+      return
+    }
+    const previewUrl = URL.createObjectURL(blob)
+    avatarPreview.value = previewUrl
+
+    const formData = new FormData()
+    formData.append('file', blob, 'avatar.jpg')
     const res = await axios.post('/api/upload/avatar', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     form.avatar = typeof res.data?.data === 'string' ? res.data.data : ''
     ElMessage.success('头像上传成功')
+    cropDialogVisible.value = false
   } catch (error) {
     ElMessage.error('头像上传失败，请稍后重试')
-    // 如果上传失败，最好把本地预览也清掉
     avatarPreview.value = null
     form.avatar = ''
   } finally {
-    // 清空 input 的 value，允许重复上传同一张图片
-    e.target.value = ''
+    avatarUploading.value = false
   }
 }
 
@@ -273,6 +359,37 @@ const register = async () => {
   margin-top: 15px;
   text-align: center;
   font-size: 14px;
+  color: #606266;
+}
+
+.crop-area {
+  width: 260px;
+  height: 260px;
+  margin: 0 auto 16px;
+  border-radius: 12px;
+  background: #f5f7fa;
+  border: 1px solid #e2e8f0;
+  position: relative;
+  overflow: hidden;
+}
+
+.crop-image {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: center;
+  max-width: none;
+}
+
+.crop-controls {
+  display: grid;
+  gap: 12px;
+}
+
+.crop-control {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
   color: #606266;
 }
 

@@ -151,7 +151,18 @@
           </el-form-item>
           <el-form-item label="宿舍/住址">
             <div class="address-bind">
-              <el-input v-model="form.dormBuilding" placeholder="例如：梅园1栋301 (方便买家面交)" />
+              <div class="profile-address-manual">
+                <el-cascader
+                  v-model="profileAddress.region"
+                  :options="regionOptions"
+                  :props="{ expandTrigger: 'hover', checkStrictly: false, emitPath: true, value: 'label', label: 'label' }"
+                  clearable
+                  filterable
+                  style="width:100%;"
+                  placeholder="请选择省/市/区"
+                />
+                <el-input v-model="profileAddress.detail" placeholder="例如：梅园1栋301 (方便买家面交)" />
+              </div>
               <el-select
                 v-model="selectedAddressId"
                 clearable
@@ -440,12 +451,44 @@
         <el-button type="warning" :loading="isProcessingMoney" @click="handleWithdraw">确认提现</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="cropDialogVisible" title="裁剪头像" width="520px" append-to-body>
+      <div class="crop-area">
+        <img
+          v-if="cropImageUrl"
+          ref="cropImageRef"
+          :src="cropImageUrl"
+          :style="cropImageStyle"
+          class="crop-image"
+          @load="handleCropImageLoad"
+        />
+      </div>
+      <div class="crop-controls">
+        <div class="crop-control">
+          <span>缩放</span>
+          <el-slider v-model="cropScale" :min="1" :max="3" :step="0.01" />
+        </div>
+        <div class="crop-control">
+          <span>水平移动</span>
+          <el-slider v-model="cropOffsetX" :min="-150" :max="150" :step="1" />
+        </div>
+        <div class="crop-control">
+          <span>垂直移动</span>
+          <el-slider v-model="cropOffsetY" :min="-150" :max="150" :step="1" />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="cancelCrop">取消</el-button>
+        <el-button type="primary" :loading="avatarUploading" @click="confirmCrop">确认裁剪</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { regionData } from 'element-china-area-data'
 import axios from 'axios'
 import { useUserStore } from '@/store/user'
 import { useRouter, useRoute } from 'vue-router'
@@ -471,6 +514,22 @@ const activeTab = ref('info')
 const isRefreshing = ref(false) 
 const formRef = ref()
 const fileInputRef = ref()
+const cropDialogVisible = ref(false)
+const cropImageUrl = ref('')
+const cropImageRef = ref(null)
+const cropScale = ref(1)
+const cropOffsetX = ref(0)
+const cropOffsetY = ref(0)
+const cropBaseScale = ref(1)
+const avatarUploading = ref(false)
+const cropSize = 260
+
+const cropImageStyle = computed(() => {
+  const scale = cropBaseScale.value * cropScale.value
+  return {
+    transform: `translate(-50%, -50%) translate(${cropOffsetX.value}px, ${cropOffsetY.value}px) scale(${scale})`
+  }
+})
 
 const form = reactive({
   username: '',
@@ -502,6 +561,11 @@ const addressOptions = ref([])
 const addressLoading = ref(false)
 const selectedAddressId = ref(null)
 const locatingDormAddress = ref(false)
+const regionOptions = regionData
+const profileAddress = reactive({
+  region: [],
+  detail: ''
+})
 
 const rules = {
   password: [
@@ -584,6 +648,7 @@ const loadUserInfo = async () => {
       headers: { Authorization: `Bearer ${userStore.token}` }
     })
     Object.assign(form, res.data)
+    syncProfileAddressFromDormBuilding(form.dormBuilding)
 
     if (userStore.balance !== undefined) {
        userStore.balance = res.data.balance
@@ -681,10 +746,24 @@ const loadAddressOptions = async () => {
   }
 }
 
+const buildProfileAddressText = () => {
+  const [province, city, district] = profileAddress.region || []
+  const detail = (profileAddress.detail || '').trim()
+  return [province, city, district, detail].filter(Boolean).join(' ')
+}
+
+const syncProfileAddressFromDormBuilding = (text) => {
+  const value = String(text || '').trim()
+  profileAddress.detail = value
+  profileAddress.region = []
+}
+
 const applyAddressFromBook = (id) => {
   if (!id) return
   const selected = addressOptions.value.find(item => item.id === id)
   if (!selected) return
+  profileAddress.region = [selected.province, selected.city, selected.district].filter(Boolean)
+  profileAddress.detail = selected.detail || selected.detailAddress || ''
   form.dormBuilding = formatAddressText(selected)
   form.profileLng = selected.longitude != null ? Number(selected.longitude) : null
   form.profileLat = selected.latitude != null ? Number(selected.latitude) : null
@@ -695,6 +774,8 @@ const applyDefaultAddress = () => {
   const preferred = addressOptions.value.find(item => item.isDefault === 1) || addressOptions.value[0]
   selectedAddressId.value = preferred?.id || null
   if (preferred) {
+    profileAddress.region = [preferred.province, preferred.city, preferred.district].filter(Boolean)
+    profileAddress.detail = preferred.detail || preferred.detailAddress || ''
     form.dormBuilding = formatAddressText(preferred)
     form.profileLng = preferred.longitude != null ? Number(preferred.longitude) : null
     form.profileLat = preferred.latitude != null ? Number(preferred.latitude) : null
@@ -721,9 +802,9 @@ const fillDormByCurrentLocation = async () => {
         const res = await reverseGeocodeApi(lng, lat)
         if (res.code === 200 && res.data) {
           const { province, city, district, detail } = res.data
-          const regionText = [province, city, district].filter(Boolean).join(' ')
-          const detailText = detail || ''
-          form.dormBuilding = [regionText, detailText].filter(Boolean).join(' ')
+          profileAddress.region = [province, city, district].filter(Boolean)
+          profileAddress.detail = detail || profileAddress.detail
+          form.dormBuilding = buildProfileAddressText()
           form.profileLng = lng
           form.profileLat = lat
           ElMessage.success('已填充当前定位地址')
@@ -824,24 +905,67 @@ const refreshPoints = async () => {
 const handleAvatarChange = async (e) => {
   const file = e.target.files[0]
   if (!file) return
-  const formData = new FormData()
-  formData.append('file', file)
+  if (cropImageUrl.value) URL.revokeObjectURL(cropImageUrl.value)
+  cropImageUrl.value = URL.createObjectURL(file)
+  cropScale.value = 1
+  cropOffsetX.value = 0
+  cropOffsetY.value = 0
+  cropBaseScale.value = 1
+  cropDialogVisible.value = true
+  e.target.value = ''
+}
+
+const handleCropImageLoad = () => {
+  const img = cropImageRef.value
+  if (!img) return
+  const { naturalWidth, naturalHeight } = img
+  if (!naturalWidth || !naturalHeight) return
+  cropBaseScale.value = Math.max(cropSize / naturalWidth, cropSize / naturalHeight)
+}
+
+const cancelCrop = () => {
+  cropDialogVisible.value = false
+}
+
+const confirmCrop = async () => {
+  const img = cropImageRef.value
+  if (!img) return
+  avatarUploading.value = true
   try {
+    const canvas = document.createElement('canvas')
+    canvas.width = cropSize
+    canvas.height = cropSize
+    const ctx = canvas.getContext('2d')
+    const scale = cropBaseScale.value * cropScale.value
+    ctx.translate(cropSize / 2 + cropOffsetX.value, cropSize / 2 + cropOffsetY.value)
+    ctx.scale(scale, scale)
+    ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2)
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
+    if (!blob) {
+      ElMessage.error('裁剪失败，请重试')
+      return
+    }
+
+    const formData = new FormData()
+    formData.append('file', blob, 'avatar.jpg')
     const res = await axios.post('/api/upload/avatar', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     form.avatar = typeof res.data?.data === 'string' ? res.data.data : ''
     ElMessage.success('头像上传成功')
+    cropDialogVisible.value = false
   } catch (err) {
     ElMessage.error('头像上传失败')
   } finally {
-    e.target.value = ''
+    avatarUploading.value = false
   }
 }
 
 const submit = async () => {
   await formRef.value.validate(async (valid) => {
     if (!valid) return
+    form.dormBuilding = buildProfileAddressText() || form.dormBuilding
     try {
       const res = await axios.put('/api/user/update', form, {
         headers: { Authorization: `Bearer ${userStore.token}` }
@@ -1180,6 +1304,33 @@ onUnmounted(() => { disconnectChatWs() })
 .avatar-preview:hover { border-color: #409EFF; }
 .avatar-img { width: 100%; height: 100%; object-fit: cover; }
 .avatar-hint { font-size: 12px; color: #909399; margin-top: 8px; }
+.crop-area {
+  width: 260px;
+  height: 260px;
+  margin: 0 auto 16px;
+  border-radius: 12px;
+  background: #f5f7fa;
+  border: 1px solid #e2e8f0;
+  position: relative;
+  overflow: hidden;
+}
+.crop-image {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: center;
+  max-width: none;
+}
+.crop-controls {
+  display: grid;
+  gap: 12px;
+}
+.crop-control {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #606266;
+}
 .follow-card { display: flex; align-items: center; cursor: pointer; margin-bottom: 20px; transition: transform 0.2s; }
 .follow-card:hover { transform: translateY(-3px); }
 .follow-avatar { margin-right: 15px; }

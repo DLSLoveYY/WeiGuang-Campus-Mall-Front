@@ -34,6 +34,7 @@ if (token) {
       userStore.setToken(token)
       userStore.setUserId(user.id)
       userStore.setUsername(user.username)
+      userStore.setAdmin(!!user.isAdmin)
       userStore.setAvatar(user.avatar)
       userStore.setSignature(user.signature)
       userStore.setGender(user.gender)

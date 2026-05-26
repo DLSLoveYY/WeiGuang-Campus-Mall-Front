@@ -10,12 +10,12 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="二手价(元)" prop="price">
-              <el-input-number v-model="form.price" :min="0" :precision="2" :step="1" placeholder="你想卖多少钱" style="width: 100%;" />
+              <el-input-number v-model="form.price" :min="0" :precision="2" :step="1" :disabled="form.variantEnabled" placeholder="你想卖多少钱" style="width: 100%;" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="原价(元)" prop="originalPrice">
-              <el-input-number v-model="form.originalPrice" :min="0" :precision="2" :step="1" placeholder="商品原本的价格" style="width: 100%;" />
+              <el-input-number v-model="form.originalPrice" :min="0" :precision="2" :step="1" :disabled="form.variantEnabled" placeholder="商品原本的价格" style="width: 100%;" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -34,7 +34,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="商品数量" prop="stock">
-              <el-input-number v-model="form.stock" :min="1" :max="999" placeholder="库存数量" style="width: 100%;" />
+              <el-input-number v-model="form.stock" :min="1" :max="999" :disabled="form.variantEnabled" placeholder="库存数量" style="width: 100%;" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -103,6 +103,46 @@
           </div>
         </el-form-item>
 
+        <el-divider content-position="left">商品规格</el-divider>
+        <el-form-item label="启用规格">
+          <div class="variant-switch-row">
+            <el-switch v-model="form.variantEnabled" />
+            <span class="variant-hint">适用于商品组合、尺码等场景。启用后，价格和库存由规格自动汇总。</span>
+          </div>
+        </el-form-item>
+        <template v-if="form.variantEnabled">
+          <el-form-item label="规格名称">
+            <el-input v-model="form.variantName" maxlength="20" placeholder="例如：商品组合、尺码" />
+          </el-form-item>
+          <div v-for="(variant, index) in form.variants" :key="`variant-${index}`" class="variant-card">
+            <div class="variant-card-header">
+              <span>规格选项 {{ index + 1 }}</span>
+              <el-button type="danger" link @click="removeVariant(index)">删除</el-button>
+            </div>
+            <el-row :gutter="12">
+              <el-col :span="8">
+                <el-input v-model="variant.optionName" maxlength="30" placeholder="选项名，如：仅A书 / M" />
+              </el-col>
+              <el-col :span="5">
+                <el-input-number v-model="variant.price" :min="0" :precision="2" :step="1" placeholder="售价" style="width:100%;" />
+              </el-col>
+              <el-col :span="5">
+                <el-input-number v-model="variant.originalPrice" :min="0" :precision="2" :step="1" placeholder="原价" style="width:100%;" />
+              </el-col>
+              <el-col :span="4">
+                <el-input-number v-model="variant.stock" :min="0" :max="999" placeholder="库存" style="width:100%;" />
+              </el-col>
+              <el-col :span="2">
+                <el-switch v-model="variant.enabled" />
+              </el-col>
+            </el-row>
+            <el-input v-model="variant.description" type="textarea" :rows="2" maxlength="120" show-word-limit placeholder="填写该规格的说明，例如包含内容、尺码说明等" style="margin-top:10px;" />
+          </div>
+          <el-form-item>
+            <el-button type="primary" plain @click="addVariant">新增规格选项</el-button>
+          </el-form-item>
+        </template>
+
         <el-form-item label="商品图片" prop="images">
           <el-upload
             class="goods-uploader"
@@ -169,7 +209,7 @@ import { QuillEditor } from '@vueup/vue-quill'
 import '@vueup/vue-quill/dist/vue-quill.snow.css'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
-import { listAddressApi, reverseGeocodeApi } from '@/api/address'
+import { listAddressApi, reverseGeocodeApi, geocodeAddressApi } from '@/api/address'
 import { formatAddressText } from '@/utils/address'
 import { aiGoodsDescribeApi } from '@/api/ai'
 
@@ -181,13 +221,16 @@ const form = ref({
   title: '',
   price: undefined,
   originalPrice: undefined,
-  category: '数码电子', 
+  category: '数码电子',
   deliveryMethods: ['校园面交'],
   images: [],
   content: '',
   stock: 1, // ✅ 初始化库存为 1
   conditionLevel: '9成新',
-  tradeAddress: ''
+  tradeAddress: '',
+  variantEnabled: false,
+  variantName: '商品规格',
+  variants: []
 })
 
 const imageFileList = ref([])
@@ -248,6 +291,26 @@ const onEditorReady = (quill) => {
 }
 
 const aiGenerating = ref(false)
+
+const createEmptyVariant = () => ({
+  variantName: form.value.variantName || '商品规格',
+  optionName: '',
+  price: null,
+  originalPrice: null,
+  stock: 0,
+  description: '',
+  enabled: true,
+  sortOrder: form.value.variants.length
+})
+
+const addVariant = () => {
+  form.value.variants.push(createEmptyVariant())
+}
+
+const removeVariant = (index) => {
+  form.value.variants.splice(index, 1)
+  form.value.variants.forEach((item, idx) => { item.sortOrder = idx })
+}
 
 const escapeHtml = (s) => String(s || '')
   .replace(/&/g, '&amp;')
@@ -381,6 +444,21 @@ onMounted(async () => {
         form.value.images = imageList
         imageFileList.value = imageList.map((url, idx) => ({ name: `image-${idx + 1}`, url }))
         form.value.content = res.data.content || ''
+        form.value.variantEnabled = Array.isArray(res.data.variants) && res.data.variants.length > 0
+        form.value.variantName = res.data.variants?.[0]?.variantName || '商品规格'
+        form.value.variants = Array.isArray(res.data.variants)
+          ? res.data.variants.map((item, index) => ({
+              id: item.id,
+              variantName: item.variantName || '商品规格',
+              optionName: item.optionName || '',
+              price: item.price,
+              originalPrice: item.originalPrice,
+              stock: item.stock ?? 0,
+              description: item.description || '',
+              enabled: item.enabled !== false,
+              sortOrder: item.sortOrder ?? index
+            }))
+          : []
         if (res.data.tradeAddress) {
           tradeAddressMode.value = 'manual'
           manualAddress.value.detail = res.data.tradeAddress
@@ -464,6 +542,31 @@ const syncTradeAddressFromSaved = (addressId) => {
   }
 }
 
+const geocodeManualTradeAddress = async (addressText) => {
+  const targetAddress = String(addressText || '').trim()
+  if (!targetAddress) return false
+  try {
+    const res = await geocodeAddressApi(targetAddress)
+    if (res.code === 200 && res.data?.longitude != null && res.data?.latitude != null) {
+      tradeLocation.value.lng = Number(res.data.longitude)
+      tradeLocation.value.lat = Number(res.data.latitude)
+      tradeLocation.value.source = 'manual_geocode'
+      return true
+    }
+    tradeLocation.value.lng = null
+    tradeLocation.value.lat = null
+    tradeLocation.value.source = ''
+    ElMessage.warning(res.message || '未能解析该交易地址，发布后将无法参与就近排序')
+    return false
+  } catch (e) {
+    tradeLocation.value.lng = null
+    tradeLocation.value.lat = null
+    tradeLocation.value.source = ''
+    ElMessage.warning(e?.response?.data?.message || '交易地址解析失败，发布后将无法参与就近排序')
+    return false
+  }
+}
+
 const findRegionPath = (province, city, district) => {
   const provinceNode = regionOptions.find(item => item.label === province)
   if (!provinceNode) return []
@@ -535,6 +638,25 @@ watch(tradeAddressMode, (mode) => {
 })
 
 watch(
+  () => form.value.variantName,
+  (name) => {
+    form.value.variants.forEach(item => {
+      item.variantName = name || '商品规格'
+    })
+  }
+)
+
+watch(
+  () => form.value.variantEnabled,
+  (enabled) => {
+    if (enabled && form.value.variants.length === 0) {
+      addVariant()
+    }
+  },
+  { immediate: true }
+)
+
+watch(
   () => [manualAddress.value.region, manualAddress.value.detail],
   () => {
     if (tradeAddressMode.value === 'manual') {
@@ -553,6 +675,13 @@ const submitGoods = async () => {
     if (!valid) return ElMessage.warning('请完善商品信息')
     if (!form.value.images.length) return ElMessage.warning('请至少上传一张商品图片')
     if (!getPlainText(form.value.content)) return ElMessage.warning('商品详情不能为空')
+    if (form.value.variantEnabled) {
+      if (!form.value.variantName.trim()) return ElMessage.warning('请填写规格名称')
+      const validVariants = form.value.variants.filter(item => item.optionName && item.optionName.trim())
+      if (!validVariants.length) return ElMessage.warning('请至少添加一个规格选项')
+      const invalidVariant = validVariants.find(item => item.price == null || Number(item.price) <= 0 || item.stock == null || Number(item.stock) < 0)
+      if (invalidVariant) return ElMessage.warning('请完善规格选项的价格与库存')
+    }
     if (!form.value.deliveryMethods.length) {
       return ElMessage.warning('请至少选择一种交易方式')
     }
@@ -563,6 +692,10 @@ const submitGoods = async () => {
     try {
       const normalizedMethods = form.value.deliveryMethods.map(item => (item === '自提' || item === '买家自提') ? '校园面交' : item)
       const tradeAddressText = tradeAddressMode.value === 'manual' ? buildManualTradeAddress() : form.value.tradeAddress
+      if (normalizedMethods.includes('校园面交') && tradeAddressMode.value === 'manual') {
+        form.value.tradeAddress = tradeAddressText
+        await geocodeManualTradeAddress(tradeAddressText)
+      }
       const publishPayload = {
         draftId: loadedDraftId.value,
         title: form.value.title,
@@ -578,7 +711,21 @@ const submitGoods = async () => {
         tradeAddress: normalizedMethods.includes('校园面交') ? tradeAddressText : '',
         tradeLng: normalizedMethods.includes('校园面交') ? tradeLocation.value.lng : null,
         tradeLat: normalizedMethods.includes('校园面交') ? tradeLocation.value.lat : null,
-        tradeGeoSource: normalizedMethods.includes('校园面交') ? tradeLocation.value.source : ''
+        tradeGeoSource: normalizedMethods.includes('校园面交') ? tradeLocation.value.source : '',
+        variants: form.value.variantEnabled
+          ? form.value.variants
+              .filter(item => item.optionName && item.optionName.trim())
+              .map((item, index) => ({
+                variantName: form.value.variantName || '商品规格',
+                optionName: item.optionName,
+                price: item.price,
+                originalPrice: item.originalPrice,
+                stock: item.stock,
+                description: item.description,
+                enabled: item.enabled !== false,
+                sortOrder: index
+              }))
+          : []
       }
 
       const response = await fetch('/api/goods/publish', {
@@ -611,13 +758,34 @@ const saveDraft = async () => {
     return ElMessage.warning('标题和详情内容不能为空')
   }
   try {
+    const draftPayload = {
+      ...form.value,
+      deliveryType: form.value.deliveryMethods?.[0] || '',
+      deliveryMethods: (form.value.deliveryMethods || []).join(','),
+      coverImg: form.value.images?.[0] || '',
+      images: (form.value.images || []).join(','),
+      variants: form.value.variantEnabled
+        ? form.value.variants
+            .filter(item => item.optionName && item.optionName.trim())
+            .map((item, index) => ({
+              variantName: form.value.variantName || '商品规格',
+              optionName: item.optionName,
+              price: item.price,
+              originalPrice: item.originalPrice,
+              stock: item.stock,
+              description: item.description,
+              enabled: item.enabled !== false,
+              sortOrder: index
+            }))
+        : []
+    }
     const response = await fetch('/api/draft/save', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${userStore.token}`
       },
-      body: JSON.stringify(form.value) 
+      body: JSON.stringify(draftPayload)
     })
     const res = await response.json()
     if (response.ok && res.code === 0) {

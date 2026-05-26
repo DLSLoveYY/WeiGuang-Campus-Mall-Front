@@ -210,6 +210,32 @@ const faqList = [
   }
 ]
 
+const faqJumpHint = {
+  1: { text: '若仍无法恢复，请前往订单中心查看最新状态，必要时提交客服工单。', links: [{ label: '订单中心', route: '/order' }, { label: '客服工单', route: '/customer-service' }] },
+  2: { text: '您可以前往订单中心按照上述流程发起退款申请。', links: [{ label: '订单中心', route: '/order' }] },
+  3: { text: '材料准备好后，可在订单中心提交退款或争议申请。', links: [{ label: '订单中心', route: '/order' }] },
+  4: { text: '若需要人工跟进，可前往客服工单提交补充说明。', links: [{ label: '客服工单', route: '/customer-service' }] },
+  5: { text: '建议进入个人中心刷新余额信息。', links: [{ label: '个人中心', route: '/profile' }] },
+  6: { text: '可在订单中心查看退款进度。', links: [{ label: '订单中心', route: '/order' }] },
+  7: { text: '可在订单中心更新面交地址或备注。', links: [{ label: '订单中心', route: '/order' }] },
+  8: { text: '可在订单中心填写快递公司与单号。', links: [{ label: '订单中心', route: '/order' }] },
+  9: { text: '建议先前往个人中心修改密码，并在客服工单说明情况。', links: [{ label: '个人中心', route: '/profile' }, { label: '客服工单', route: '/customer-service' }] },
+  10: { text: '如需进一步处理，可前往客服工单提交举报说明。', links: [{ label: '客服工单', route: '/customer-service' }] }
+}
+
+const faqKeywordMap = {
+  1: ['交易中', '订单', '状态', '确认收货', '发货', '移交'],
+  2: ['取消', '订单', '退款', '退货'],
+  3: ['退款', '退货', '材料', '证据', '聊天记录', '照片'],
+  4: ['争议', '处理', '多久', '时间', '结果', '补充材料'],
+  5: ['余额', '充值', '到账', '未更新', '刷新'],
+  6: ['退款', '到账', '多久', '原路'],
+  7: ['面交', '地点', '修改', '地址'],
+  8: ['物流', '快递', '单号', '填写'],
+  9: ['账号', '盗', '密码', '封禁', '冻结'],
+  10: ['举报', '违规', '诈骗', '虚假']
+}
+
 const quickActions = [
   '订单状态异常',
   '退款进度查询',
@@ -253,7 +279,7 @@ const sendFaq = (item) => {
   if (aiMode.value) {
     respondWithAi(item.question)
   } else {
-    appendMessage('bot', formatAnswer(item.answer))
+    appendMessage('bot', formatAnswer(item.answer) + buildInlineJump(item.id))
   }
 }
 
@@ -262,8 +288,8 @@ const sendQuick = (text) => {
   if (aiMode.value) {
     respondWithAi(text)
   } else {
-    const reply = autoReply(text)
-    appendMessage('bot', formatAnswer(reply))
+    const { reply, actions } = autoReply(text)
+    appendMessage('bot', formatAnswer(reply) + buildInlineJump(actions))
   }
 }
 
@@ -276,8 +302,8 @@ const sendMessage = () => {
   if (aiMode.value) {
     respondWithAi(text)
   } else {
-    const reply = autoReply(text)
-    appendMessage('bot', formatAnswer(reply))
+    const { reply, actions } = autoReply(text)
+    appendMessage('bot', formatAnswer(reply) + buildInlineJump(actions))
   }
 }
 
@@ -295,43 +321,70 @@ const resetChat = () => {
 const autoReply = (text) => {
   const lower = text.toLowerCase()
   if (matchKeywords(lower, ['退款', '退货', '退回', '赔付', '争议'])) {
-    return `退款/争议建议：
+    return {
+      reply: `退款/争议建议：
 1. 在订单详情发起退款或争议。
 2. 上传聊天记录与问题图片。
 3. 若 48 小时未处理，请提交客服工单。`
+      ,
+      actions: 3
+    }
   }
   if (matchKeywords(lower, ['订单', '交易中', '取消', '发货', '收货'])) {
-    return `订单问题建议：
+    return {
+      reply: `订单问题建议：
 1. 确认买卖双方是否完成“发货/确认收货”。
 2. 状态异常请提供订单号。
 3. 需要人工介入可提交客服工单。`
+      ,
+      actions: 1
+    }
   }
   if (matchKeywords(lower, ['余额', '充值', '提现', '支付'])) {
-    return `支付/余额建议：
+    return {
+      reply: `支付/余额建议：
 1. 刷新余额或稍等 3-5 分钟。
 2. 提供充值时间与金额。
 3. 如遇扣款未到账，请提交截图。`
+      ,
+      actions: 5
+    }
   }
   if (matchKeywords(lower, ['物流', '快递', '面交', '地址'])) {
-    return `面交/物流建议：
+    return {
+      reply: `面交/物流建议：
 1. 面交请双方确认时间地点。
 2. 邮寄需在订单填写快递公司与单号。
 3. 物流异常请提供单号。`
+      ,
+      actions: 8
+    }
   }
   if (matchKeywords(lower, ['账号', '封禁', '冻结', '密码', '盗号'])) {
-    return `账号安全建议：
+    return {
+      reply: `账号安全建议：
 1. 立即修改密码。
 2. 提交客服工单说明异常情况。
 3. 我们会协助核实与处理。`
+      ,
+      actions: 9
+    }
   }
   if (matchKeywords(lower, ['举报', '违规', '虚假', '诈骗'])) {
-    return `举报建议：
+    return {
+      reply: `举报建议：
 1. 在商品详情或用户主页点击“举报”。
 2. 上传相关证据。
 3. 平台会在 24 小时内处理。`
+      ,
+      actions: 10
+    }
   }
-  return `我已收到你的问题。建议先描述订单号、问题发生时间、相关截图。
-如果需要人工介入，请前往客服工单提交。`
+  return {
+    reply: `我已收到你的问题。建议先描述订单号、问题发生时间、相关截图。
+如果需要人工介入，请前往客服工单提交。`,
+    actions: []
+  }
 }
 
 const matchKeywords = (text, words) => words.some(word => text.includes(word))
@@ -374,7 +427,8 @@ const respondWithAi = async (text) => {
     const res = await aiSupportChatApi(text, history)
     if (res?.code === 200 && res.data?.reply) {
       placeholder.loading = false
-      placeholder.content = formatAnswer(res.data.reply)
+      const matched = findBestFaq(text)
+      placeholder.content = formatAnswer(res.data.reply) + buildInlineJump(matched?.id)
       placeholder.ai = true
     } else {
       placeholder.loading = false
@@ -389,6 +443,34 @@ const respondWithAi = async (text) => {
     aiLoading.value = false
     nextTick(scrollChatToBottom)
   }
+}
+
+const buildInlineJump = (faqId) => {
+  if (!faqId) return ''
+  const hint = faqJumpHint[faqId]
+  if (!hint || !Array.isArray(hint.links)) return ''
+  let text = hint.text
+  hint.links.forEach((link) => {
+    text = text.replace(link.label, `<a class="inline-jump-link" href="${link.route}">${link.label}</a>`)
+  })
+  return `<div class="inline-jump">${text}</div>`
+}
+
+const findBestFaq = (text) => {
+  if (!text) return null
+  const content = String(text)
+  let best = null
+  let bestScore = 0
+  faqList.forEach((item) => {
+    const keywords = faqKeywordMap[item.id] || []
+    const score = keywords.reduce((sum, key) => (content.includes(key) ? sum + 1 : sum), 0)
+    if (score > bestScore) {
+      bestScore = score
+      best = item
+    }
+  })
+  if (bestScore < 2) return null
+  return { ...best }
 }
 
 const stripHtml = (html) => String(html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').trim()
@@ -548,6 +630,20 @@ const goTicket = () => {
   opacity: 0.6;
   margin-top: 6px;
   text-align: right;
+}
+.inline-jump {
+  margin-top: 8px;
+  font-size: 13px;
+  color: inherit;
+}
+.inline-jump-link {
+  color: #2563eb;
+  font-weight: 600;
+  text-decoration: none;
+  padding: 0 2px;
+}
+.inline-jump-link:hover {
+  text-decoration: underline;
 }
 
 .quick-actions {

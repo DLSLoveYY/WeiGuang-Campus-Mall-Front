@@ -56,6 +56,18 @@
                 <div v-if="order.refundStage > 0" class="order-time">退款阶段：{{ getRefundStageName(order.refundStage) }}</div>
                 <div v-if="order.deliveryMethod === '校园面交' && order.meetupAddress" class="order-time">面交地址：{{ order.meetupAddress }}</div>
                 <div v-if="order.deliveryMethod === '校园面交' && order.meetupPhone" class="order-time">确认手机：{{ order.meetupPhone }}</div>
+                <div
+                  v-if="activeTab === 'purchases' && order.deliveryMethod === '校园面交' && order.status === 2 && order.handoffConfirmTime"
+                  class="order-time"
+                >
+                  自动确认剩余：{{ formatMeetupAutoConfirmLeft(order) }}
+                </div>
+                <div
+                  v-if="activeTab === 'purchases' && order.deliveryMethod === '校园面交' && order.status === 2 && order.handoffConfirmTime"
+                  class="order-time"
+                >
+                  卖家已确认面交，3天内未确认将自动确认收货
+                </div>
                 <div v-if="order.deliveryMethod === '邮寄' && order.trackingNo" class="order-time">物流单号：{{ order.trackingNo }}</div>
               </div>
 
@@ -68,10 +80,16 @@
                 <template v-if="activeTab === 'purchases'">
                   <el-button v-if="order.status === 0" type="primary" size="small" class="order-action-btn" @click="handlePay(order)">去支付</el-button>
                   <el-button v-if="order.status === 0" type="info" size="small" plain class="order-action-btn" @click="handleCancel(order)">取消订单</el-button>
-                  <el-button v-if="order.status === 2" type="success" size="small" class="order-action-btn" @click="handleConfirm(order.id)">确认收货</el-button>
+                  <el-button
+                    v-if="order.status === 2 && (order.deliveryMethod !== '校园面交' || order.handoffConfirmTime)"
+                    type="success"
+                    size="small"
+                    class="order-action-btn"
+                    @click="handleConfirm(order.id)"
+                  >确认收货</el-button>
 
                   <el-button
-                    v-if="order.status === 1 || order.status === 2"
+                    v-if="(order.status === 1 || order.status === 2) && order.refundStage !== 7"
                     type="danger"
                     size="small"
                     plain
@@ -79,6 +97,16 @@
                     @click="handleApplyRefund(order)"
                   >
                     申请退款
+                  </el-button>
+                  <el-button
+                    v-if="order.status === 2 && order.refundStage === 7"
+                    type="danger"
+                    size="small"
+                    plain
+                    class="order-action-btn"
+                    @click="handleApplyRefund(order)"
+                  >
+                    重新申请退款
                   </el-button>
                   <el-button v-if="order.status === 6" type="info" size="small" disabled class="order-action-btn">退款处理中...</el-button>
                   <el-button
@@ -90,7 +118,7 @@
                     @click="handleSubmitReturnTracking(order)"
                   >提交回寄单号</el-button>
                   <el-button
-                    v-if="order.status === 2"
+                    v-if="order.status === 2 && order.refundStage === 7"
                     type="warning"
                     size="small"
                     plain
@@ -120,8 +148,16 @@
                   <el-button v-if="order.status === 1" type="warning" size="small" class="order-action-btn" @click="handleShip(order)">确认发货</el-button>
 
                   <template v-if="order.status === 6">
-                    <el-button type="success" size="small" class="order-action-btn" @click="handleApproveRefund(order)">同意退款</el-button>
-                    <el-button type="danger" size="small" class="order-action-btn" @click="handleRejectRefund(order.id)">拒绝退款</el-button>
+                  <el-button
+                    v-if="order.status === 6"
+                    type="info"
+                    size="small"
+                    plain
+                    class="order-action-btn"
+                    @click="openRefundInfo(order)"
+                  >查看退款信息</el-button>
+                  <el-button type="success" size="small" class="order-action-btn" @click="handleApproveRefund(order)">同意退款</el-button>
+                  <el-button type="danger" size="small" class="order-action-btn" @click="handleRejectRefund(order.id)">拒绝退款</el-button>
                     <el-button
                       v-if="order.refundStage === 4"
                       type="primary"
@@ -225,15 +261,66 @@
             v-model="refundDialog.form.buyerEvidence"
             type="textarea"
             :rows="2"
-            maxlength="200"
+            maxlength="1000"
             show-word-limit
-            placeholder="可填写图片链接、聊天记录摘要、物流描述等（选填）"
+            placeholder="可填写图片说明、聊天记录摘要、物流描述等（选填）"
           />
+        </el-form-item>
+        <el-form-item label="证据图片">
+          <el-upload
+            v-model:file-list="refundDialog.evidenceFileList"
+            action="/api/upload"
+            list-type="picture-card"
+            :limit="6"
+            :accept="'image/*'"
+            :before-upload="beforeRefundEvidenceUpload"
+            :on-success="handleRefundEvidenceUploadSuccess"
+            :on-remove="handleRefundEvidenceRemove"
+            :on-exceed="handleRefundEvidenceExceed"
+          >
+            <el-icon><Plus /></el-icon>
+          </el-upload>
+          <div class="upload-tip">可上传最多 6 张图片，用于退款举证</div>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="refundDialog.visible = false">取消</el-button>
         <el-button type="primary" :loading="refundDialog.submitting" @click="submitRefundApply">提交申请</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="refundInfoDialog.visible" title="退款申请详情" width="720px">
+      <el-descriptions v-if="refundInfoDialog.order" :column="2" border>
+        <el-descriptions-item label="退款类型">{{ getRefundTypeName(refundInfoDialog.order.refundType) }}</el-descriptions-item>
+        <el-descriptions-item label="申请金额">¥ {{ refundInfoDialog.order.refundRequestedAmount || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="批准金额">¥ {{ refundInfoDialog.order.refundApprovedAmount || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="退款阶段">{{ getRefundStageName(refundInfoDialog.order.refundStage) }}</el-descriptions-item>
+        <el-descriptions-item label="退款原因">{{ refundInfoDialog.order.refundReason || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="原因编码">{{ refundInfoDialog.order.refundReasonCode || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      <el-divider content-position="left">退款申请包</el-divider>
+      <div v-if="refundInfoDialog.packet" class="refund-packet">
+        <div><b>详细说明：</b>{{ refundInfoDialog.packet.reasonDetail || refundInfoDialog.packet.raw || '-' }}</div>
+        <div><b>补充凭证：</b></div>
+        <div class="evidence-block">
+          <div v-if="refundEvidenceTexts.length === 0 && refundEvidenceImages.length === 0">-</div>
+          <div v-for="(line, idx) in refundEvidenceTexts" :key="`refund-text-${idx}`">{{ line }}</div>
+          <el-carousel v-if="refundEvidenceImages.length > 0" height="220px" indicator-position="outside" style="margin-top:10px;">
+            <el-carousel-item v-for="(url, idx) in refundEvidenceImages" :key="`refund-img-${idx}`">
+              <el-image
+                :src="url"
+                :preview-src-list="refundEvidenceImages"
+                :initial-index="idx"
+                preview-teleported
+                fit="cover"
+                style="width:100%;height:220px;border-radius:8px;"
+              />
+            </el-carousel-item>
+          </el-carousel>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="refundInfoDialog.visible = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -259,11 +346,11 @@
   </div>
 </template>
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
-import { ArrowLeft } from '@element-plus/icons-vue'
+import { ArrowLeft, Plus } from '@element-plus/icons-vue'
 import request from '@/utils/request'
 import { toStaticUrl } from '@/utils/url'
 import {
@@ -293,6 +380,9 @@ const salesTabCount = ref(0)
 // 已评价的订单 ID 集合（防止重复评价）
 const reviewedOrders = ref(new Set())
 
+const nowTick = ref(Date.now())
+let autoConfirmTimer = null
+
 // 评价弹窗状态
 const reviewDialog = reactive({
   visible: false,
@@ -301,6 +391,58 @@ const reviewDialog = reactive({
   content: '',
   submitting: false
 })
+
+const refundInfoDialog = reactive({
+  visible: false,
+  order: null,
+  packet: null
+})
+
+const isEvidenceImage = (value) => {
+  if (!value) return false
+  const text = String(value).trim()
+  if (!text) return false
+  if (/^https?:\/\//i.test(text) && /\.(png|jpg|jpeg|gif|webp)(\?|#|$)/i.test(text)) return true
+  if (text.startsWith('/uploads') || text.startsWith('uploads/')) return true
+  return /\.(png|jpg|jpeg|gif|webp)(\?|#|$)/i.test(text)
+}
+
+const parseEvidenceLines = (raw) => {
+  const texts = []
+  const images = []
+  if (!raw) return { texts, images }
+  String(raw)
+    .split('\n')
+    .map(item => item.trim())
+    .filter(Boolean)
+    .forEach((line) => {
+      if (isEvidenceImage(line)) {
+        images.push(toStaticUrl(line))
+      } else {
+        texts.push(line)
+      }
+    })
+  return { texts, images }
+}
+
+const refundEvidenceTexts = computed(() => parseEvidenceLines(refundInfoDialog.packet?.buyerEvidence).texts)
+const refundEvidenceImages = computed(() => parseEvidenceLines(refundInfoDialog.packet?.buyerEvidence).images)
+
+const getRefundTypeName = (type) => ({
+  1: '仅退款',
+  2: '退货退款',
+  3: '部分退款'
+}[type] || '未知')
+
+const openRefundInfo = (order) => {
+  refundInfoDialog.order = order
+  try {
+    refundInfoDialog.packet = order.refundApplyPacket ? JSON.parse(order.refundApplyPacket) : null
+  } catch (e) {
+    refundInfoDialog.packet = { raw: order.refundApplyPacket }
+  }
+  refundInfoDialog.visible = true
+}
 
 const refundFormRef = ref(null)
 const refundReasonOptions = [
@@ -322,13 +464,54 @@ const refundDialog = reactive({
     reasonCode: '',
     reasonDetail: '',
     buyerEvidence: ''
-  }
+  },
+  evidenceFileList: [],
+  evidenceUrls: []
 })
 const refundRules = {
   refundType: [{ required: true, message: '请选择退款类型', trigger: 'change' }],
   amountMode: [{ required: true, message: '请选择退款金额方式', trigger: 'change' }],
   reasonCode: [{ required: true, message: '请选择退款原因', trigger: 'change' }],
   reasonDetail: [{ required: true, message: '请填写详细说明', trigger: 'blur' }]
+}
+
+const resetRefundEvidence = () => {
+  refundDialog.evidenceFileList = []
+  refundDialog.evidenceUrls = []
+}
+
+const beforeRefundEvidenceUpload = (file) => {
+  const isImage = file.type?.startsWith('image/')
+  if (!isImage) {
+    ElMessage.error('只能上传图片文件')
+    return false
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    ElMessage.error('图片大小不能超过 10MB')
+    return false
+  }
+  return true
+}
+
+const handleRefundEvidenceUploadSuccess = (response, file) => {
+  const url = response?.url || file?.response?.url
+  if (!url) {
+    ElMessage.error('图片上传失败')
+    return
+  }
+  file.url = url
+  if (!refundDialog.evidenceUrls.includes(url)) {
+    refundDialog.evidenceUrls.push(url)
+  }
+}
+
+const handleRefundEvidenceRemove = (file) => {
+  const url = file.url || file.response?.url
+  refundDialog.evidenceUrls = refundDialog.evidenceUrls.filter(item => item !== url)
+}
+
+const handleRefundEvidenceExceed = () => {
+  ElMessage.warning('最多上传 6 张图片')
 }
 
 const carrierOptions = ref([])
@@ -475,6 +658,24 @@ const getCover = (imgs) => {
 
 const formatTime = (time) => time ? time.replace('T', ' ').slice(0, 16) : ''
 const goToDetail = (id) => router.push(`/goods/${id}`)
+
+const AUTO_CONFIRM_MS = 3 * 24 * 60 * 60 * 1000
+
+const formatMeetupAutoConfirmLeft = (order) => {
+  const handoff = order?.handoffConfirmTime
+  if (!handoff) return '-'
+  const start = new Date(handoff).getTime()
+  if (Number.isNaN(start)) return '-'
+  const remain = start + AUTO_CONFIRM_MS - nowTick.value
+  if (remain <= 0) return '已到期，等待系统自动确认'
+  const totalSeconds = Math.floor(remain / 1000)
+  const days = Math.floor(totalSeconds / 86400)
+  const hours = Math.floor((totalSeconds % 86400) / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  if (days > 0) return `${days}天${hours}小时`
+  if (hours > 0) return `${hours}小时${minutes}分钟`
+  return `${minutes}分钟`
+}
 
 // ==================== 核心操作逻辑 ====================
 
@@ -640,6 +841,11 @@ const handleConfirm = async (orderId) => {
 
 // 4. 申请退款 (买家)
 const handleApplyRefund = (order) => {
+  if (order.status === 2 && order.refundStage === 7) {
+    ElMessage.warning('卖家已拒绝退款，请申请客服介入')
+    handleEscalateAfterReject(order)
+    return
+  }
   refundDialog.currentOrder = order
   refundDialog.form.refundType = order.status === 1 || order.deliveryMethod === '校园面交' ? 1 : 2
   refundDialog.form.amountMode = 'full'
@@ -647,6 +853,7 @@ const handleApplyRefund = (order) => {
   refundDialog.form.reasonCode = ''
   refundDialog.form.reasonDetail = ''
   refundDialog.form.buyerEvidence = ''
+  resetRefundEvidence()
   refundDialog.visible = true
 }
 
@@ -668,6 +875,9 @@ const submitRefundApply = async () => {
     const selectedReason = refundReasonOptions.find(item => item.value === refundDialog.form.reasonCode)
     const reasonLabel = selectedReason?.label || '其他'
     const reason = `${reasonLabel}：${refundDialog.form.reasonDetail}`
+    const evidenceText = refundDialog.form.buyerEvidence.trim()
+    const evidenceUrlsText = refundDialog.evidenceUrls.join('\n')
+    const buyerEvidence = [evidenceText, evidenceUrlsText].filter(Boolean).join('\n') || `订单号:${currentOrder.orderNo}`
 
     refundDialog.submitting = true
     try {
@@ -677,12 +887,16 @@ const submitRefundApply = async () => {
         reason,
         reasonCode: refundDialog.form.reasonCode,
         reasonDetail: refundDialog.form.reasonDetail,
-        buyerEvidence: refundDialog.form.buyerEvidence || `订单号:${currentOrder.orderNo}`
+        buyerEvidence
       })
       if (json.code === 200) {
         ElMessage.success('退款申请已提交')
         refundDialog.visible = false
         fetchOrders()
+      } else if (String(json.message || '').includes('请申请客服介入')) {
+        refundDialog.visible = false
+        ElMessage.warning(json.message)
+        handleEscalateAfterReject(currentOrder)
       } else {
         ElMessage.error(json.message || '退款申请失败')
       }
@@ -799,7 +1013,7 @@ const handleViewLogistics = async (order) => {
   }
 }
 const handleEscalateAfterReject = (order) => {
-  ElMessageBox.confirm('卖家拒绝退款后，可提交客服介入申请。确认提交吗？', '申请客服介入', { type: 'warning' }).then(async () => {
+  ElMessageBox.confirm('卖家已拒绝退款申请，提交后将进入客服介入处理。确认继续吗？', '申请客服介入', { type: 'warning' }).then(async () => {
     try {
       const res = await escalateAfterRejectApi({
         orderId: order.id,
@@ -861,6 +1075,16 @@ onMounted(() => {
   }
   fetchOrders()
   loadCarrierOptions()
+  autoConfirmTimer = setInterval(() => {
+    nowTick.value = Date.now()
+  }, 1000)
+})
+
+onUnmounted(() => {
+  if (autoConfirmTimer) {
+    clearInterval(autoConfirmTimer)
+    autoConfirmTimer = null
+  }
 })
 </script>
 
@@ -906,4 +1130,5 @@ onMounted(() => {
 .order-ops .el-button + .el-button { margin-left: 0; }
 .tab-badge { line-height: 1; }
 .tab-badge :deep(.el-badge__content) { top: 2px; right: 0; }
+.evidence-block { padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; white-space: pre-wrap; }
 </style>
